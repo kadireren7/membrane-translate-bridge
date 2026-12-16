@@ -1,0 +1,13 @@
+MEMBRANE Translation Bridge
+Copyright 2026 kadireren7
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository does not include third-party source code. The translate.js
+reference example downloads translate.js (MIT License, Copyright (c) 2025
+xnx3, https://github.com/xnx3/translate) into examples/translate-js/vendor/
+at a pinned commit with a verified SHA-256; that file is not committed and
+remains under its own MIT license.
+
+This is an independent reference bridge for MEMBRANE and translate.js. It is
+not an official translate.js integration until confirmed upstream.

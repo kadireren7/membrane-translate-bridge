@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tgz
+.env
+.env.*
+!.env.example
+examples/translate-js/vendor/
+coverage/
+*.log
+*.gguf

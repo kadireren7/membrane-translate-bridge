@@ -1,0 +1,238 @@
+/**
+ * One global scheduler for upstream inference.
+ *
+ * - At most `maxConcurrency` upstream calls run at once, across ALL requests.
+ * - At most `maxJobs` translation requests are admitted at once; further
+ *   requests are rejected immediately with 503 + Retry-After (backpressure).
+ * - Waiting tasks are dispatched fairly: the waiter whose request currently
+ *   has the fewest running tasks goes first, so one large page cannot
+ *   monopolize inference while a small request waits.
+ * - A waiting task gives up after `queueTimeoutMs`, or as soon as its
+ *   request is cancelled.
+ * - When an upstream call is abandoned (timeout or client cancellation) the
+ *   slot can be held for `abortHoldMs`, because MEMBRANE does not stop a
+ *   non-streaming generation when the HTTP connection closes.
+ */
+import { BridgeError, ErrorCodes } from './errors.ts';
+
+export interface SchedulerOptions {
+  maxConcurrency: number;
+  maxJobs: number;
+  queueTimeoutMs: number;
+  abortHoldMs: number;
+}
+
+export interface TaskContext {
+  signal: AbortSignal;
+  /** Keep this slot occupied for abortHoldMs after the task settles. */
+  holdSlotAfterAbandon(): void;
+}
+
+interface Waiter {
+  job: Job;
+  seq: number;
+  grant: () => void;
+  reject: (err: unknown) => void;
+}
+
+export interface SchedulerStats {
+  running: number;
+  held: number;
+  waiting: number;
+  jobs: number;
+  peakRunning: number;
+}
+
+export class Scheduler {
+  private readonly opts: SchedulerOptions;
+  private running = 0;
+  private held = 0;
+  private peak = 0;
+  private jobs = 0;
+  private seq = 0;
+  private grants = 0;
+  private closed = false;
+  private readonly waiters: Waiter[] = [];
+  private readonly holdTimers = new Set<NodeJS.Timeout>();
+
+  constructor(opts: SchedulerOptions) {
+    this.opts = opts;
+  }
+
+  stats(): SchedulerStats {
+    return {
+      running: this.running,
+      held: this.held,
+      waiting: this.waiters.length,
+      jobs: this.jobs,
+      peakRunning: this.peak,
+    };
+  }
+
+  /** Admit one translation request, or reject with 503 when saturated. */
+  admit(signal: AbortSignal): Job {
+    if (this.closed) {
+      throw new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down', { retryAfterSeconds: 5 });
+    }
+    if (this.jobs >= this.opts.maxJobs) {
+      throw new BridgeError(503, ErrorCodes.overloaded, 'too many translation requests in progress', {
+        retryAfterSeconds: 2,
+      });
+    }
+    this.jobs++;
+    return new Job(this, signal);
+  }
+
+  /** @internal */
+  release(job: Job): void {
+    void job;
+    this.jobs--;
+  }
+
+  /** @internal Acquire a slot for `job`, waiting fairly if necessary. */
+  acquire(job: Job): Promise<void> {
+    if (this.closed) {
+      return Promise.reject(new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down'));
+    }
+    if (job.signal.aborted) return Promise.reject(job.signal.reason);
+    if (this.running + this.held < this.opts.maxConcurrency && this.waiters.length === 0) {
+      this.take(job);
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiter: Waiter = {
+        job,
+        seq: this.seq++,
+        grant: () => {
+          cleanup();
+          resolve();
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        this.removeWaiter(waiter);
+        waiter.reject(
+          new BridgeError(503, ErrorCodes.queueTimeout, 'timed out waiting for an inference slot', {
+            retryAfterSeconds: 5,
+          }),
+        );
+      }, this.opts.queueTimeoutMs);
+      timer.unref();
+      const onAbort = (): void => {
+        this.removeWaiter(waiter);
+        waiter.reject(job.signal.reason);
+      };
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        job.signal.removeEventListener('abort', onAbort);
+      };
+      job.signal.addEventListener('abort', onAbort, { once: true });
+      this.waiters.push(waiter);
+    });
+  }
+
+  /** @internal Release a slot, optionally holding it for abortHoldMs first. */
+  free(job: Job, hold: boolean): void {
+    this.running--;
+    job.running--;
+    if (hold && this.opts.abortHoldMs > 0 && !this.closed) {
+      this.held++;
+      const t = setTimeout(() => {
+        this.holdTimers.delete(t);
+        this.held--;
+        this.dispatch();
+      }, this.opts.abortHoldMs);
+      t.unref();
+      this.holdTimers.add(t);
+      return;
+    }
+    this.dispatch();
+  }
+
+  /** Stop admitting work and reject everything still waiting. */
+  shutdown(): void {
+    this.closed = true;
+    for (const t of this.holdTimers) clearTimeout(t);
+    this.holdTimers.clear();
+    this.held = 0;
+    const pending = this.waiters.splice(0);
+    for (const w of pending) {
+      w.reject(new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down'));
+    }
+  }
+
+  private take(job: Job): void {
+    this.running++;
+    job.running++;
+    job.lastGrant = this.grants++;
+    if (this.running > this.peak) this.peak = this.running;
+  }
+
+  private removeWaiter(w: Waiter): void {
+    const i = this.waiters.indexOf(w);
+    if (i >= 0) this.waiters.splice(i, 1);
+  }
+
+  private dispatch(): void {
+    while (this.running + this.held < this.opts.maxConcurrency && this.waiters.length > 0) {
+      // Fairness: fewest running tasks for the waiter's request, then the
+      // request served least recently (round-robin), then FIFO.
+      let best = 0;
+      for (let i = 1; i < this.waiters.length; i++) {
+        const a = this.waiters[i]!;
+        const b = this.waiters[best]!;
+        if (
+          a.job.running < b.job.running ||
+          (a.job.running === b.job.running &&
+            (a.job.lastGrant < b.job.lastGrant || (a.job.lastGrant === b.job.lastGrant && a.seq < b.seq)))
+        ) {
+          best = i;
+        }
+      }
+      const w = this.waiters.splice(best, 1)[0]!;
+      this.take(w.job);
+      w.grant();
+    }
+  }
+}
+
+/** One admitted translation request. Call `finish()` exactly once. */
+export class Job {
+  readonly signal: AbortSignal;
+  /** @internal */
+  running = 0;
+  /** @internal Sequence number of this request's most recent slot grant. */
+  lastGrant = -1;
+  private finished = false;
+  private readonly scheduler: Scheduler;
+
+  constructor(scheduler: Scheduler, signal: AbortSignal) {
+    this.scheduler = scheduler;
+    this.signal = signal;
+  }
+
+  /** Run `task` in a global inference slot. */
+  async run<T>(task: (ctx: TaskContext) => Promise<T>): Promise<T> {
+    await this.scheduler.acquire(this);
+    let hold = false;
+    try {
+      return await task({
+        signal: this.signal,
+        holdSlotAfterAbandon: () => {
+          hold = true;
+        },
+      });
+    } finally {
+      this.scheduler.free(this, hold);
+    }
+  }
+
+  finish(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.scheduler.release(this);
+  }
+}

@@ -139,6 +139,7 @@ remaining risks: [docs/security.md](docs/security.md).
 | CI | Ubuntu, Windows, macOS × Node 24, 26 |
 | Real browser | translate.js 4.2.1 page against the bridge (fake and real model): rendering, restore, malformed-output preservation, HTML inertness, denied origin |
 | Offline | browser-level egress blocked by CSP and observed; no process-level isolation |
+| MEMBRANE v1.3.0 release | official Windows ZIP + real translate.js page: translation, restore, auth, `translation` profile, grammar mode, cancellation, low-memory refusal with the page unchanged, and backward compatibility with 1.2.0 (see testing.md). Several fluent mistranslations, one corrupted URL |
 | Real MEMBRANE inference | Windows, CPU, Qwen2.5-1.5B-Instruct Q4_K_M: MEMBRANE 1.2.0 smoke (translations, cache, drain after timeout, upstream down; translate.js page rendered real output), and the v1.3 build with grammar-enforced vs prompt-only JSON on 8 fixed requests (8/8 valid both ways; two clear mistranslations; see testing.md). Not a benchmark |
 | translate.js maintainer | **not yet confirmed** |
 
@@ -148,7 +149,7 @@ See [docs/testing.md](docs/testing.md).
 
 - Validated only by small runs with one model on one Windows machine; no load testing, no Linux/macOS real inference.
 - Valid JSON is not a correct translation: the 1.5B model produced fluent mistranslations that no validation can catch.
-- translate.js splits URLs into separate strings, so URL fragments can be translated as words.
+- translate.js splits URLs into separate strings, so URL fragments can be translated as words; the 1.5B model also rewrote a URL path inside a sentence.
 - MEMBRANE 1.2.0 keeps decoding a non-streaming request after the client disconnects; 1.2.1+ stops at the next token but cannot interrupt the prompt prefill. After a timeout or cancellation the bridge therefore pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
 - Grammar-enforced JSON is opt-in (`BRIDGE_STRUCTURED_OUTPUT=auto`): in our run it made each call about 35% slower on CPU and changed no structural outcome.
 - Strings over 2000 characters are rejected, not split.

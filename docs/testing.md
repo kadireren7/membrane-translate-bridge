@@ -172,6 +172,37 @@ once with `BRIDGE_STRUCTURED_OUTPUT=auto` (MEMBRANE reported
   `translation` profile. The bridge logged `output=json_schema` or
   `output=prompt` and no text.
 
+## Release run: MEMBRANE v1.3.0 (official Windows ZIP) + bridge 0.2.0 (performed)
+
+2026-12-17, Windows 11 laptop, CPU only, Qwen2.5-1.5B-Instruct Q4_K_M,
+`membrane_1.3.0_windows_x86_64.zip` built by CI from the release commit,
+the bridge using a MEMBRANE client key mapped to the `translation` profile.
+Single bounded runs, not a benchmark.
+
+| Check | Result |
+|---|---|
+| Low memory | With ~1 GB RAM free (a game was running), MEMBRANE refused to load the model (`NO_FEASIBLE_CONTEXT`); the bridge returned 502 and the translate.js page **kept its original text**. After the game was closed (4.4 GB free) the same click worked. |
+| Real browser, Deutsch (prompt-only, default) | translate.js page → 1 batch of 23 strings, valid, 25.4 s. Rendered as text: the `<script>` sample stayed text, no alert, no `<script>`/`<img>` elements created. |
+| Restore original | returned the exact English page; a second click on Deutsch was served from translate.js's own browser cache (no request). |
+| Auth / origin | no key → 401, wrong key → 401, foreign `Origin` → 403. |
+| Bridge cache | repeat request: 1 of 2 strings from the cache. |
+| MEMBRANE workload view | requests admitted under profile `translation` (no wait); model reserved once (1.11 GB estimate) plus 36.7 MB KV per request; scheduler `running_by_profile: {translation: 1}`. |
+| Grammar mode (`auto`) | Turkish, 4 strings, `output=json_schema`, valid, 8.9 s. |
+| Cancellation | client gave up at 4.0 s; MEMBRANE went from `generating` to ready within 0.74 s; the next request succeeded in 2.6 s. The bridge log recorded the abandoned request as status 200 → fixed (now 499). |
+| Backward compatibility | same bridge in `auto` mode against MEMBRANE **1.2.0**: no capabilities endpoint detected, prompt-only JSON, 2 strings translated (6.3 s). |
+| Logs | no page text, translations or keys in the bridge or MEMBRANE logs. |
+
+Translation quality in this run (model limitation, not a bridge defect):
+- German page: 6 of 23 strings came back unchanged (the three list items,
+  "Contact", two section headings); "Questions?" → "Frage?"; the model
+  rewrote the URL path `garden-guide` → `Garten-Konstrukt`, so a URL can be
+  corrupted when it sits inside a sentence.
+- Turkish: "Welcome back" → "Üye döndün" (wrong), "Your cart is empty." →
+  "Kereste boşdur." ("the lumber is empty"); `{name}` and the URL preserved.
+- French ("Bonjour", "Votre commande a été expédiée.", "Paramètres") and
+  short German labels were correct; "Ihr Bestell wurde verschickt" is
+  ungrammatical.
+
 ## Model quality
 
 MEMBRANE provides inference; translation quality depends entirely on the

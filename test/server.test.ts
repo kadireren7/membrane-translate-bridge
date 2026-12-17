@@ -594,6 +594,17 @@ describe('cache through the API', () => {
     assert.equal(h.fake.calls.length, 2);
   });
 
+  it('returns but does not cache a reply identical to the source (possible model echo)', async () => {
+    h = await startHarness();
+    h.fake.responder = (call, res) =>
+      sendChat(res, JSON.stringify({ translations: call.segments.map((s) => ({ id: s.id, text: s.text })) }));
+    const first = await postTranslate(h, ['MEMBRANE']);
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body['text'], ['MEMBRANE']);
+    await postTranslate(h, ['MEMBRANE']);
+    assert.equal(h.fake.calls.length, 2);
+  });
+
   it('does not cache when disabled', async () => {
     h = await startHarness({ BRIDGE_CACHE_ENABLED: 'false' });
     await postTranslate(h, ['hello']);

@@ -176,6 +176,10 @@ and `buildHeaders` (L12117–12145), called from `translate.execute` (L5417):
    `auto`/`romance`. If translate.js's detector emits another label (e.g.
    for an unsupported script) the bridge returns `400 UNSUPPORTED_LANGUAGE`
    for that group and translate.js keeps the original text.
-5. **MEMBRANE behavior under real load** (non-streaming cancellation cost,
-   latency per batch) is documented but was not measured: no MEMBRANE
-   installation was available on the build machine.
+5. **MEMBRANE behavior under real load** was not measured. A smoke run with
+   MEMBRANE 1.2.0 confirmed that a non-streaming request keeps decoding
+   after the client disconnects (`/v1/status` stayed `generating` ~7 s).
+6. **URL fragmentation.** translate.js sends `https:`, the host and the path
+   of a URL in text as separate strings, so a model can translate a path
+   fragment. Whether translate.js intends URLs in text to be translatable
+   is open.

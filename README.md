@@ -127,19 +127,20 @@ remaining risks: [docs/security.md](docs/security.md).
 
 | | |
 |---|---|
-| Unit + HTTP integration tests | 105 passing (fake MEMBRANE) |
+| Unit + HTTP integration tests | 106 passing (fake MEMBRANE) |
 | Package smoke | pack → clean install → start → translate: passing |
 | CI | Ubuntu, Windows, macOS × Node 24, 26 |
-| Real browser | translate.js 4.2.1 page against the bridge: rendering, restore, malformed-output preservation, HTML inertness, denied origin |
+| Real browser | translate.js 4.2.1 page against the bridge (fake and real model): rendering, restore, malformed-output preservation, HTML inertness, denied origin |
 | Offline | browser-level egress blocked by CSP and observed; no process-level isolation |
-| Real MEMBRANE inference | **not yet run** (no MEMBRANE installation on the build machine) |
+| Real MEMBRANE inference | smoke run on Windows: MEMBRANE 1.2.0 + Qwen2.5-1.5B-Instruct Q4_K_M; validated translations, cache, drain after timeout, upstream-down handling; translate.js page rendered real output (not a benchmark) |
 | translate.js maintainer | **not yet confirmed** |
 
 See [docs/testing.md](docs/testing.md).
 
 ## Known limitations
 
-- Not yet validated against a real MEMBRANE model.
+- Validated only by a small smoke run with one model on one Windows machine; no load testing, no Linux/macOS real inference.
+- translate.js splits URLs into separate strings, so URL fragments can be translated as words.
 - MEMBRANE keeps decoding a non-streaming request after the client disconnects. After a timeout or cancellation the bridge pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
 - Strings over 2000 characters are rejected, not split.
 - `connectTest.json`, `init.json` and SSE streaming are not implemented.

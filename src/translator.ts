@@ -256,7 +256,9 @@ export class Translator {
         for (const o of outcomes) {
           if (o.status !== 'fulfilled') continue;
           for (const [text, translated] of o.value) {
-            cache.set(this.key(req.source, req.target, text), translated);
+            // An unchanged reply may be legitimate (names, codes) and is returned,
+            // but it is often a model echo, so it is not pinned in the cache.
+            if (translated.trim() !== text.trim()) cache.set(this.key(req.source, req.target, text), translated);
             for (const i of missIndices.get(text) ?? []) results[i] = translated;
           }
         }

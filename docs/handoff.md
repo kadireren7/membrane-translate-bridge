@@ -2,7 +2,7 @@
 
 - **Repository:** https://github.com/kadireren7/membrane-translate-bridge
 - **Release:** https://github.com/kadireren7/membrane-translate-bridge/releases/tag/v0.1.0 (reference prototype, pre-release)
-- **Tested with:** translate.js 4.2.1.20261212 (`93d61fe1`), MEMBRANE v1.2.0 API (documented contract; real-inference run still pending), Node.js 24/26.
+- **Tested with:** translate.js 4.2.1.20261212 (`93d61fe1`), MEMBRANE v1.2.0 (official Windows build, smoke run with Qwen2.5-1.5B-Instruct Q4_K_M), Node.js 24/26.
 
 ## Start
 
@@ -75,8 +75,11 @@ Tiny smoke-test models are likely to fail validation or translate poorly.
 
 ## Known limitations
 
-- Real MEMBRANE inference has not been run with this bridge yet (no
-  installation on the build machine).
+- Real inference was verified only by a small smoke run (one model,
+  Windows, CPU); quality was uneven (one Japanese mistranslation, some
+  echoed strings). No load testing.
+- translate.js sends URL pieces as separate strings; a URL path fragment
+  can come back translated (text only).
 - MEMBRANE does not cancel non-streaming generation on disconnect. After
   an abandoned call the bridge starts no new work until MEMBRANE's
   `/v1/status` reports idle (it answers `503 UPSTREAM_BUSY` meanwhile).
@@ -108,4 +111,5 @@ membrane model list                              # pick MEMBRANE_MODEL
 node dist/cli.js doctor --env-file .env          # all checks OK
 curl -s http://127.0.0.1:8643/translate.json -H "Authorization: Bearer $KEY" \
   --data-urlencode 'to=deutsch' --data-urlencode 'text=["Good morning"]'
+BRIDGE_API_KEY=$KEY node scripts/real-smoke.mjs   # 4 bounded requests
 ```

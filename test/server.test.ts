@@ -464,7 +464,10 @@ describe('upstream failures preserve the original text', () => {
     assert.equal(h.fake.calls.length, 1, 'queued batches must not be sent after cancellation');
     assert.equal(h.bridge.scheduler.stats().jobs, 0);
     assert.equal(h.bridge.scheduler.stats().waiting, 0);
-    assert.ok(h.logs.some((l) => l.includes('CANCELLED')));
+    const cancelled = h.logs.find((l) => l.includes('CANCELLED'));
+    assert.ok(cancelled);
+    // The client is gone, so nothing was sent; the log must not claim 200.
+    assert.ok(!cancelled.includes('"status":200'), cancelled);
   });
 });
 
@@ -642,7 +645,7 @@ describe('untrusted content', () => {
 });
 
 describe('egress', () => {
-  it('only ever contacts the configured MEMBRANE base URL', async () => {
+  it('only ever contacts the configured MEMBRANE base URL (and its fixed capabilities path)', async () => {
     const { FakeMembrane, testConfig } = await import('./helpers.ts');
     const { BridgeServer } = await import('../src/server.ts');
     const fake = await new FakeMembrane().start();
@@ -651,7 +654,11 @@ describe('egress', () => {
       urls.push(String(input instanceof Request ? input.url : input));
       return fetch(input, init);
     };
-    const bridge = new BridgeServer({ config: { ...testConfig(fake.url), port: 0 }, fetchImpl: recording });
+    // structuredOutput 'auto' so the capabilities probe is exercised too.
+    const bridge = new BridgeServer({
+      config: { ...testConfig(fake.url), port: 0, structuredOutput: 'auto' },
+      fetchImpl: recording,
+    });
     const addr = await bridge.listen();
     try {
       const base = `http://127.0.0.1:${addr.port}`;
@@ -667,7 +674,9 @@ describe('egress', () => {
         body: `to=english&text=${encodeURIComponent('["see https://evil.test/x"]')}&model=other&upstream=http://evil.test`,
       });
       assert.ok(urls.length >= 2);
-      for (const u of urls) assert.ok(u.startsWith(`${fake.url}/`), u);
+      const capabilities = `${fake.url.replace(/\/v1$/, '')}/membrane/v1/capabilities`;
+      for (const u of urls) assert.ok(u.startsWith(`${fake.url}/`) || u === capabilities, u);
+      assert.ok(urls.includes(capabilities));
       assert.ok(fake.calls.every((c) => c.body.model === 'test-model'));
     } finally {
       await bridge.close(100);

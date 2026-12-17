@@ -1,14 +1,15 @@
 /**
- * Minimal client for exactly three MEMBRANE endpoints:
+ * Minimal client for exactly four MEMBRANE endpoints:
  *   GET  {base}/models
  *   GET  {base}/status             (idle probe while draining)
+ *   GET  {root}/membrane/v1/capabilities  (structured-output detection, v1.3+)
  *   POST {base}/chat/completions   (non-streaming)
  *
  * The base URL and model come only from trusted startup configuration.
  * Redirects are never followed; response bodies are size-bounded; upstream
  * error bodies are reduced to their error code and never forwarded.
  */
-import { BridgeError, ErrorCodes, isAbortError } from './errors.ts';
+import { BridgeError, ErrorCodes, InvalidModelOutputError, isAbortError } from './errors.ts';
 import { isPlainObject, parseStrictJson, type JsonValue } from './strict-json.ts';
 
 export interface ChatMessage {
@@ -25,7 +26,20 @@ export interface MembraneClientOptions {
   baseUrl: string;
   maxResponseBytes: number;
   fetchImpl?: typeof fetch;
+  /** MEMBRANE client key, sent only on chat completions. */
+  apiKey?: string | undefined;
 }
+
+export type StructuredSupport = 'json_schema' | 'none';
+
+/** MEMBRANE caps X-Membrane-Deadline-Ms at one hour. */
+const MAX_DEADLINE_HEADER_MS = 3_600_000;
+const SCHEMA_REJECTION_CODES = new Set([
+  'UNSUPPORTED_RESPONSE_FORMAT',
+  'UNSUPPORTED_SCHEMA',
+  'SCHEMA_TOO_COMPLEX',
+  'GRAMMAR_COMPILE_FAILED',
+]);
 
 const MAX_RETRY_AFTER_SECONDS = 10;
 const RETRYABLE_BUSY_CODES = new Set(['SERVER_BUSY', 'MODEL_SWITCH_BUSY', 'RESIDENCY_EXHAUSTED']);
@@ -99,11 +113,54 @@ export class MembraneClient {
   private readonly base: string;
   private readonly maxBytes: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly apiKey: string | undefined;
 
   constructor(opts: MembraneClientOptions) {
     this.base = opts.baseUrl.replace(/\/+$/, '');
     this.maxBytes = opts.maxResponseBytes;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.apiKey = opts.apiKey;
+  }
+
+  /**
+   * Whether MEMBRANE enforces `response_format: json_schema` with a grammar.
+   * 'json_schema' only when GET /membrane/v1/capabilities says so (v1.3+);
+   * 'none' when that endpoint is missing or does not list it (older
+   * MEMBRANE); undefined when MEMBRANE could not be asked (unreachable,
+   * timeout, malformed answer). Never triggers inference.
+   */
+  async structuredOutputSupport(timeoutMs: number, signal?: AbortSignal): Promise<StructuredSupport | undefined> {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const root = this.base.replace(/\/v1$/, '');
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.fetchImpl(`${root}/membrane/v1/capabilities`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        redirect: 'manual',
+        signal: combined,
+      });
+      text = await readBounded(res, this.maxBytes);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return undefined;
+    }
+    if (res.status === 404) return 'none';
+    if (res.status !== 200) return undefined;
+    let body: JsonValue;
+    try {
+      body = parseStrictJson(text);
+    } catch {
+      return undefined;
+    }
+    if (!isPlainObject(body)) return undefined;
+    const formats = body['response_format'];
+    const so = body['structured_output'];
+    const listed = Array.isArray(formats) && formats.includes('json_schema');
+    const grammar = isPlainObject(so) && so['enforcement'] === 'grammar';
+    return listed && grammar ? 'json_schema' : 'none';
   }
 
   get baseUrl(): string {
@@ -193,25 +250,36 @@ export class MembraneClient {
    * may still be generating it.
    */
   async chat(
-    request: { model: string; messages: ChatMessage[]; maxTokens: number },
+    request: { model: string; messages: ChatMessage[]; maxTokens: number; responseFormat?: JsonValue },
     opts: { signal: AbortSignal; timeoutMs: number; onAbandon: () => void },
   ): Promise<ChatResult> {
     const timeout = AbortSignal.timeout(opts.timeoutMs);
     const combined = AbortSignal.any([opts.signal, timeout]);
-    // Only fields MEMBRANE documents as supported; no response_format, no
-    // tools, no sampling knobs (MEMBRANE decodes greedily and ignores them).
+    // Only fields MEMBRANE documents as supported. No tools and no sampling
+    // knobs: absent temperature means greedy decoding in MEMBRANE.
+    // response_format is sent only after capability detection said MEMBRANE
+    // enforces it (older versions would not).
     const payload = JSON.stringify({
       model: request.model,
       messages: request.messages,
       max_tokens: request.maxTokens,
       stream: false,
+      ...(request.responseFormat !== undefined ? { response_format: request.responseFormat } : {}),
     });
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      // MEMBRANE v1.3 stops queued or running work at this deadline; older
+      // versions ignore unknown headers.
+      'x-membrane-deadline-ms': String(Math.max(1, Math.min(MAX_DEADLINE_HEADER_MS, Math.ceil(opts.timeoutMs)))),
+    };
+    if (this.apiKey !== undefined) headers['authorization'] = `Bearer ${this.apiKey}`;
     let res: Response;
     let text: string;
     try {
       res = await this.fetchImpl(`${this.base}/chat/completions`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers,
         body: payload,
         redirect: 'manual',
         signal: combined,
@@ -240,6 +308,32 @@ export class MembraneClient {
           retryable: true,
           retryAfterSeconds: retryAfterSeconds(res),
         });
+      }
+      if (res.status === 429 && code === 'WORKLOAD_QUEUE_FULL') {
+        throw new BridgeError(503, ErrorCodes.upstreamBusy, 'MEMBRANE workload queue is full', {
+          retryable: true,
+          retryAfterSeconds: retryAfterSeconds(res),
+        });
+      }
+      if (code === 'STRUCTURED_OUTPUT_INVALID') {
+        // A complete grammar-constrained reply failed MEMBRANE's own check:
+        // handled like any invalid model output (smaller batch, one retry).
+        throw new InvalidModelOutputError('MEMBRANE structured-output check failed');
+      }
+      if (code === 'DEADLINE_EXCEEDED') {
+        throw new BridgeError(504, ErrorCodes.upstreamTimeout, 'MEMBRANE could not finish before the deadline');
+      }
+      if (code === 'RESOURCE_BUDGET_EXCEEDED') {
+        throw new BridgeError(502, ErrorCodes.upstreamError, 'MEMBRANE resource budget does not allow this request (see `membrane budget status`)');
+      }
+      if (code === 'PROFILE_NOT_ALLOWED' || code === 'UNKNOWN_PROFILE' || res.status === 401) {
+        throw new BridgeError(502, ErrorCodes.upstreamError, 'MEMBRANE refused the bridge workload identity; check MEMBRANE_API_KEY');
+      }
+      if (code === 'MAX_TOKENS_EXCEEDS_PROFILE') {
+        throw new BridgeError(502, ErrorCodes.upstreamError, "max_tokens is above the MEMBRANE profile's cap; lower BRIDGE_MAX_OUTPUT_TOKENS");
+      }
+      if (code !== undefined && SCHEMA_REJECTION_CODES.has(code)) {
+        throw new BridgeError(502, ErrorCodes.upstreamError, `MEMBRANE rejected the output format (${code})`);
       }
       if (res.status === 404 && code === 'MODEL_NOT_FOUND') {
         throw new BridgeError(503, ErrorCodes.modelNotAvailable, 'the configured model is not registered in MEMBRANE');

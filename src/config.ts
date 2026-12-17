@@ -32,6 +32,15 @@ export interface BridgeConfig {
   cacheMaxBytes: number;
   cacheTtlMs: number;
   logFormat: 'text' | 'json';
+  /**
+   * 'auto': use MEMBRANE's grammar-enforced JSON output when it advertises it
+   * (v1.3+). Default 'off': in the only measurement (Qwen2.5-1.5B, CPU) it
+   * was ~35% slower and changed no structural outcome; strict validation
+   * runs either way.
+   */
+  structuredOutput: 'auto' | 'off';
+  /** Optional MEMBRANE client key (`membrane profile add-client`); selects a workload profile. */
+  membraneApiKey: string | undefined;
 }
 
 export class ConfigError extends Error {
@@ -210,6 +219,23 @@ export function loadConfig(env: Env = process.env): BridgeConfig {
 
   const cacheEnabled = readBool(env, 'BRIDGE_CACHE_ENABLED', true, problems);
 
+  const structuredRaw = (env.BRIDGE_STRUCTURED_OUTPUT ?? 'off').trim().toLowerCase();
+  if (structuredRaw !== 'auto' && structuredRaw !== 'off') {
+    problems.push('BRIDGE_STRUCTURED_OUTPUT must be auto or off');
+  }
+
+  const membraneKeyRaw = env.MEMBRANE_API_KEY ?? '';
+  let membraneApiKey: string | undefined;
+  if (membraneKeyRaw !== '') {
+    if (membraneKeyRaw.length < 16 || membraneKeyRaw.length > 512 || !/^[\x21-\x7e]+$/.test(membraneKeyRaw)) {
+      problems.push('MEMBRANE_API_KEY must be 16-512 printable ASCII characters without spaces (from `membrane profile add-client`)');
+    } else if (membraneKeyRaw === apiKey) {
+      problems.push('MEMBRANE_API_KEY must not be the same as BRIDGE_API_KEY: the browser-facing key is not a MEMBRANE credential');
+    } else {
+      membraneApiKey = membraneKeyRaw;
+    }
+  }
+
   const logFormatRaw = (env.BRIDGE_LOG_FORMAT ?? 'text').trim().toLowerCase();
   if (logFormatRaw !== 'text' && logFormatRaw !== 'json') {
     problems.push('BRIDGE_LOG_FORMAT must be text or json');
@@ -238,12 +264,14 @@ export function loadConfig(env: Env = process.env): BridgeConfig {
     allowedOrigins,
     cacheEnabled,
     logFormat: logFormatRaw as 'text' | 'json',
+    structuredOutput: structuredRaw as 'auto' | 'off',
+    membraneApiKey,
     ...ints,
   };
 }
 
 /** A config summary that is safe to print: never includes the API key. */
 export function describeConfig(config: BridgeConfig): Record<string, unknown> {
-  const { apiKey: _omitted, ...rest } = config;
-  return { ...rest, apiKey: '(set, hidden)' };
+  const { apiKey: _omitted, membraneApiKey, ...rest } = config;
+  return { ...rest, apiKey: '(set, hidden)', membraneApiKey: membraneApiKey ? '(set, hidden)' : '(not set)' };
 }

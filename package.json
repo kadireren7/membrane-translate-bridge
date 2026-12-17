@@ -1,6 +1,6 @@
 {
   "name": "membrane-translate-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Secure local translation bridge connecting translate.js to MEMBRANE's OpenAI-compatible inference API.",
   "license": "Apache-2.0",
   "type": "module",

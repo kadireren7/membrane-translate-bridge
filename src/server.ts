@@ -139,6 +139,7 @@ export class BridgeServer {
     this.client = new MembraneClient({
       baseUrl: config.membraneBaseUrl,
       maxResponseBytes: config.maxUpstreamResponseBytes,
+      apiKey: config.membraneApiKey,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
     this.cache = new TranslationCache({
@@ -266,7 +267,10 @@ export class BridgeServer {
       log.status = res.statusCode;
     } catch (err) {
       this.sendError(res, err, origin);
-      log.status = res.statusCode;
+      // A client that disconnected gets no response at all; log the status
+      // the error stands for (499 for a cancellation), not Node's default 200.
+      const intended = err instanceof BridgeError ? err.status : isAbortError(err) ? 499 : 500;
+      log.status = res.headersSent ? res.statusCode : intended;
       log.error = err instanceof BridgeError ? err.code : isAbortError(err) ? 'CANCELLED' : ErrorCodes.internal;
     } finally {
       log.ms = this.now() - started;
@@ -327,6 +331,7 @@ export class BridgeServer {
       log.cacheMisses = result.stats.uniqueMisses;
       log.batches = result.stats.batches;
       log.attempts = result.stats.attempts;
+      log.outputFormat = result.stats.outputFormat;
       this.sendJson(res, 200, {
         result: 1,
         info: 'success',

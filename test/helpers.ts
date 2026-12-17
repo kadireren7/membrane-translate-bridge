@@ -12,6 +12,7 @@ export const TEST_MODEL = 'test-model';
 export const TEST_ORIGIN = 'http://127.0.0.1:8080';
 
 export interface ChatCall {
+  headers: IncomingMessage['headers'];
   body: {
     model: string;
     messages: { role: string; content: string }[];
@@ -66,6 +67,9 @@ export class FakeMembrane {
   /** How GET /v1/status behaves. */
   statusMode: 'normal' | 'error' | 'malformed' = 'normal';
   statusCalls = 0;
+  /** How GET /membrane/v1/capabilities behaves: 'missing' = a v1.2-style 404. */
+  capabilitiesMode: 'v13' | 'missing' | 'error' | 'text-only' = 'missing';
+  capabilityCalls = 0;
   url = '';
 
   constructor() {
@@ -100,6 +104,15 @@ export class FakeMembrane {
       res.end(JSON.stringify({ running: true, version: '1.2.0', resident_models: [{ model: TEST_MODEL, state: this.decoding > 0 ? 'generating' : 'ready' }] }));
       return;
     }
+    if (req.method === 'GET' && req.url === '/membrane/v1/capabilities') {
+      this.capabilityCalls++;
+      if (this.capabilitiesMode === 'missing') return sendError(res, 404, 'NOT_FOUND');
+      if (this.capabilitiesMode === 'error') return sendError(res, 500, 'INTERNAL');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      const formats = this.capabilitiesMode === 'v13' ? ['text', 'json_object', 'json_schema'] : ['text'];
+      res.end(JSON.stringify({ streaming: true, response_format: formats, structured_output: { enforcement: 'grammar' } }));
+      return;
+    }
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: 'ok', version: '1.2.0' }));
@@ -111,7 +124,7 @@ export class FakeMembrane {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ChatCall['body'];
       const user = body.messages.find((m) => m.role === 'user');
       const segments = user ? (JSON.parse(user.content) as { segments: ChatCall['segments'] }).segments : [];
-      const call: ChatCall = { body, segments };
+      const call: ChatCall = { headers: req.headers, body, segments };
       this.calls.push(call);
       this.inFlight++;
       this.peakInFlight = Math.max(this.peakInFlight, this.inFlight);

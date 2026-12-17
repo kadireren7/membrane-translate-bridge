@@ -17,7 +17,7 @@ HTTP server (`test/helpers.ts`). No model is downloaded or needed.
 Concurrency tests use manual gates; time-based scheduler tests use Node's
 mock timers. A few HTTP timeout tests use the 1 s configuration minimum.
 
-## Automated tests (106)
+## Automated tests (127)
 
 | File | Tests | Covers |
 |---|---|---|
@@ -25,6 +25,7 @@ mock timers. A few HTTP timeout tests use the 1 s configuration minimum.
 | `test/validation.test.ts` | 25 | strict JSON (duplicate keys, prose, surrogates, depth, prototype safety); language ids/aliases/`romance`; translate.js form and JSON requests, empty strings, malformed input, limits; model output: valid, reordered, missing/duplicate/unexpected ids, duplicate JSON keys, wrong types, extra fields, malformed/incomplete/prose, truncation, placeholders/URLs, runaway length, HTML-like text, single-fence normalization |
 | `test/cache-queue.test.ts` | 15 | cache hit/miss, language/model/upstream/version isolation, LRU and byte eviction, TTL, disabled; scheduler global bound, concurrency 1, admission bound, fairness, cancellation while queued, queue timeout, drain after an abandoned call (no timed release, no probe while a live call runs, probe errors keep it closed), shutdown |
 | `test/translator.test.ts` | 9 | deterministic order-preserving batching, token-estimate budgets, oversized string rejection, `max_tokens` bound, prompt keeps page text out of the instruction, auto-detect wording, strict retry wording, whitespace restore |
+| `test/structured.test.ts` | 21 | MEMBRANE v1.3: `response_format` sent only when capabilities advertise grammar-enforced `json_schema` (none for a 404, a text-only list or an unreadable answer; answer cached; `off` switch); per-batch schema shape and the 256-segment `json_object` fallback; strict validation still rejects duplicate and unexpected ids under the grammar; `STRUCTURED_OUTPUT_INVALID` handled as invalid output with bounded retries; MEMBRANE client key sent upstream, never the bridge key, never logged; bounded deadline header; key validation; `WORKLOAD_QUEUE_FULL` retried; budget, identity, max-tokens and schema errors not retried; `DEADLINE_EXCEEDED` as timeout |
 | `test/server.test.ts` | 45 | real HTTP server: byte-exact translate.js request fixture and response shape, JSON parity, Unicode/empty/duplicates/order, multi-batch order, unsupported language, oversized and malformed bodies, language.json, 404/405; auth missing/wrong/Basic/query-string/correct, secrets and text absent from logs; CORS allow/deny/null/lookalike origins, preflight (headers, methods, PNA), Host/DNS-rebinding, security headers; health/ready (no inference, missing model, upstream down); unregistered model, MODEL_NOT_FOUND, unavailable upstream, malformed reply with bounded split/strict retries, recovery via smaller batch, wrong-shape response, busy retry and retry limit, no retry on 4xx, truncation, timeout without retry, deadline during retries, client cancellation stopping upstream and queued batches; abandoned upstream work: fake MEMBRANE keeps decoding after the bridge times out, bridge answers 503 `UPSTREAM_BUSY` and `/ready` `UPSTREAM_DRAINING`, actual peak upstream decodes stay at the limit, recovery once `/v1/status` is idle, unknown/malformed `/v1/status` keeps it closed, refused connection releases; global peak concurrency = 2 across 6 parallel requests, queue overload 503 + Retry-After; cache through API, invalid output not cached, source-identical reply returned but not cached, cache disabled; HTML/script/Markdown/injection strings returned as plain strings; dropped placeholder rejected; egress only to configured upstream; shutdown |
 
 ## Validation matrix (v0.1.0)
@@ -137,6 +138,70 @@ Observed model/integration behavior worth knowing:
   word and the rendered link text changed. Text-only (no `href` was
   affected), but a reason not to translate URL-bearing attributes.
 - Translation quality was uneven (some awkward German wording).
+
+## MEMBRANE v1.3 run: grammar-enforced vs prompt-only JSON (performed)
+
+Windows 11 laptop, CPU only. MEMBRANE built from the v1.3 development
+branch, Qwen2.5-1.5B-Instruct Q4_K_M. The bridge used a MEMBRANE client key
+on the `translation` profile, cache on. The same 8 fixed requests were run
+once with `BRIDGE_STRUCTURED_OUTPUT=auto` (MEMBRANE reported
+`json_schema`) and once with `off`:
+
+| Request | auto (grammar) | off (prompt) | Notes on the output (same text in both modes) |
+|---|---|---|---|
+| EN→TR navigation (4 strings) | 5.5 s | 4.0 s | Ana Sayfa / Ürünler / İletişim / Giriş: correct |
+| TR→EN (2 sentences) | 3.9 s | 2.6 s | correct |
+| EN→DE product line | 3.2 s | 2.2 s | **wrong**: "jacket" became "Schuh" (shoe), and "Wasserresistendes" is not a German word |
+| EN→FR paragraph | 4.8 s | 3.0 s | correct, slightly literal |
+| EN→JA (2 strings) | 3.8 s | 2.6 s | understandable, slightly unnatural |
+| placeholders EN→TR | 10.5 s, 3 attempts | 7.3 s, 3 attempts | `{name}`, `%d`, `${user}` kept; "Welcome back" became "Üye döndü" ("member returned"): **wrong** |
+| URL EN→DE | 3.5 s | 2.5 s | URL kept; article error ("den Anleitung") |
+| repeat of request 1 | 2 ms, cache | 5 ms, cache | |
+
+- **Structure.** All 8 were valid in both modes. In both modes the
+  placeholder request's first 2-string reply was rejected by the bridge's
+  validation and recovered by splitting. On this sample, grammar
+  enforcement did not change validity or wording: greedy decoding produced
+  the same text. It made each call about 35% slower on this CPU.
+- **Decision: opt-in, default `off`.** The grammar rules out malformed or
+  incomplete JSON, a failure that costs retries with weaker models and
+  larger batches. That failure did not occur in this run, so the benefit is
+  unmeasured while the cost is measured. `BRIDGE_STRUCTURED_OUTPUT=auto`
+  enables it.
+- **MEMBRANE side.** All 9 upstream calls were admitted under the
+  `translation` profile. The bridge logged `output=json_schema` or
+  `output=prompt` and no text.
+
+## Release run: MEMBRANE v1.3.0 (official Windows ZIP) + bridge 0.2.0 (performed)
+
+2026-12-17, Windows 11 laptop, CPU only, Qwen2.5-1.5B-Instruct Q4_K_M,
+`membrane_1.3.0_windows_x86_64.zip` built by CI from the release commit,
+the bridge using a MEMBRANE client key mapped to the `translation` profile.
+Single bounded runs, not a benchmark.
+
+| Check | Result |
+|---|---|
+| Low memory | With ~1 GB RAM free (a game was running), MEMBRANE refused to load the model (`NO_FEASIBLE_CONTEXT`); the bridge returned 502 and the translate.js page **kept its original text**. After the game was closed (4.4 GB free) the same click worked. |
+| Real browser, Deutsch (prompt-only, default) | translate.js page → 1 batch of 23 strings, valid, 25.4 s. Rendered as text: the `<script>` sample stayed text, no alert, no `<script>`/`<img>` elements created. |
+| Restore original | returned the exact English page; a second click on Deutsch was served from translate.js's own browser cache (no request). |
+| Auth / origin | no key → 401, wrong key → 401, foreign `Origin` → 403. |
+| Bridge cache | repeat request: 1 of 2 strings from the cache. |
+| MEMBRANE workload view | requests admitted under profile `translation` (no wait); model reserved once (1.11 GB estimate) plus 36.7 MB KV per request; scheduler `running_by_profile: {translation: 1}`. |
+| Grammar mode (`auto`) | Turkish, 4 strings, `output=json_schema`, valid, 8.9 s. |
+| Cancellation | client gave up at 4.0 s; MEMBRANE went from `generating` to ready within 0.74 s; the next request succeeded in 2.6 s. The bridge log recorded the abandoned request as status 200 → fixed (now 499). |
+| Backward compatibility | same bridge in `auto` mode against MEMBRANE **1.2.0**: no capabilities endpoint detected, prompt-only JSON, 2 strings translated (6.3 s). |
+| Logs | no page text, translations or keys in the bridge or MEMBRANE logs. |
+
+Translation quality in this run (model limitation, not a bridge defect):
+- German page: 6 of 23 strings came back unchanged (the three list items,
+  "Contact", two section headings); "Questions?" → "Frage?"; the model
+  rewrote the URL path `garden-guide` → `Garten-Konstrukt`, so a URL can be
+  corrupted when it sits inside a sentence.
+- Turkish: "Welcome back" → "Üye döndün" (wrong), "Your cart is empty." →
+  "Kereste boşdur." ("the lumber is empty"); `{name}` and the URL preserved.
+- French ("Bonjour", "Votre commande a été expédiée.", "Paramètres") and
+  short German labels were correct; "Ihr Bestell wurde verschickt" is
+  ungrammatical.
 
 ## Model quality
 

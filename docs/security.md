@@ -29,6 +29,8 @@ websites, rebinding attackers or page content control inference.
 | Sensitive logging | logger type only accepts metadata; tests assert keys and page text never appear | unit |
 | Secrets in git | `.env*` ignored, `.env.example` has empty values; tests use dummy keys | review |
 | Request smuggling | Node's llhttp parser in strict mode (no `insecureHTTPParser`); malformed requests answered `400` by `clientError` | review |
+| MEMBRANE client key (optional `MEMBRANE_API_KEY`) | separate from the browser key (startup refuses an identical value); sent only on chat completions to the configured loopback MEMBRANE; never logged, never shown by `doctor` or the config summary. It selects MEMBRANE's low-priority `translation` profile; MEMBRANE does not let a client raise its own priority | unit |
+| Trusting grammar-constrained output | MEMBRANE's `json_schema` enforcement is treated as a hint about shape only; the same strict validation runs on every reply (a duplicate id is still rejected) | unit |
 
 ## Concurrency guarantee
 
@@ -105,16 +107,21 @@ security decisions.
 
 ## Network egress
 
-At runtime the bridge contacts only `MEMBRANE_BASE_URL` (`/models`,
-`/chat/completions`), and `doctor` also reads MEMBRANE's `/health`. No
+At runtime the bridge contacts only the configured MEMBRANE: `/v1/models`,
+`/v1/status`, `/v1/chat/completions` and the fixed path
+`/membrane/v1/capabilities` on the same host and port. `doctor` also
+reads MEMBRANE's `/health`. No
 telemetry, analytics, cloud fallback or update checks.
 
 ## Remaining limitations
 
 - Prompt injection is mitigated, not solved.
 - Bearer keys in browser pages are visible to the page's users.
-- MEMBRANE has no authentication; anything else on the machine that can
-  reach its loopback port can use it directly (unchanged by this bridge).
+- MEMBRANE does not require authentication for inference. Its v1.3 client
+  keys select workload profiles, but anonymous local clients are still
+  served (at the default priority). Anything else on the machine that can
+  reach its loopback port can use it directly; the bridge does not change
+  that.
 - Full process-level egress isolation was not enforced during testing (see
   [testing.md](testing.md)).
 

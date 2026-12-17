@@ -8,7 +8,8 @@ import { cacheKey, type TranslationCache } from './cache.ts';
 import type { BridgeConfig } from './config.ts';
 import { BridgeError, ErrorCodes, InvalidModelOutputError } from './errors.ts';
 import type { Language, SourceLanguage } from './languages.ts';
-import type { ChatMessage, MembraneClient } from './membrane-client.ts';
+import type { ChatMessage, MembraneClient, StructuredSupport } from './membrane-client.ts';
+import type { JsonValue } from './strict-json.ts';
 import type { Job, Scheduler } from './queue.ts';
 import { type Segment, type TranslateRequest, validateModelOutput } from './validation.ts';
 
@@ -27,6 +28,53 @@ export interface TranslateStats {
   uniqueMisses: number;
   batches: number;
   attempts: number;
+  /** How the model's JSON was produced: grammar-enforced by MEMBRANE, or prompt-only. */
+  outputFormat: 'json_schema' | 'json_object' | 'prompt' | 'none';
+}
+
+/** MEMBRANE's json_schema subset allows at most 256 enum values and array items. */
+export const MAX_SCHEMA_SEGMENTS = 256;
+/** How long a capability answer is trusted before MEMBRANE is asked again. */
+const CAPABILITY_TTL_MS = 60_000;
+const CAPABILITY_RETRY_MS = 5_000;
+const CAPABILITY_TIMEOUT_MS = 2_000;
+
+/**
+ * The response_format for one batch when MEMBRANE enforces json_schema: the
+ * exact output shape, with ids restricted to this batch's ids and exactly
+ * one entry per segment. Duplicate ids are still possible under the grammar
+ * and are rejected by the bridge's own validation, which always runs.
+ */
+export function responseFormatFor(batch: readonly Segment[]): JsonValue {
+  if (batch.length > MAX_SCHEMA_SEGMENTS) return { type: 'json_object' };
+  return {
+    type: 'json_schema',
+    json_schema: {
+      name: 'translations',
+      strict: true,
+      schema: {
+        type: 'object',
+        properties: {
+          translations: {
+            type: 'array',
+            minItems: batch.length,
+            maxItems: batch.length,
+            items: {
+              type: 'object',
+              properties: {
+                id: { enum: batch.map((s) => s.id) },
+                text: { type: 'string' },
+              },
+              required: ['id', 'text'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['translations'],
+        additionalProperties: false,
+      },
+    },
+  };
 }
 
 export interface TranslateResult {
@@ -170,6 +218,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 
 export class Translator {
   private readonly d: Required<TranslatorDeps>;
+  private support: { value: StructuredSupport; until: number } | undefined;
 
   constructor(deps: TranslatorDeps) {
     this.d = { sleep: defaultSleep, now: Date.now, ...deps };
@@ -205,6 +254,7 @@ export class Translator {
       uniqueMisses: 0,
       batches: 0,
       attempts: 0,
+      outputFormat: 'none',
     };
 
     // Cache lookup and de-duplication.
@@ -232,6 +282,7 @@ export class Translator {
       stats.batches = batches.length;
       // Never send inference to a model MEMBRANE does not list.
       if (ensureModel) await ensureModel();
+      const support = await this.structuredSupport(signal);
 
       const controller = new AbortController();
       const onClientAbort = (): void => controller.abort(signal.reason);
@@ -243,7 +294,7 @@ export class Translator {
         const outcomes = await Promise.allSettled(
           batches.map(async (batch) => {
             try {
-              return await this.translateBatch(job, req, batch, deadline, stats, 0);
+              return await this.translateBatch(job, req, batch, deadline, stats, 0, support);
             } catch (err) {
               // One failed batch fails the request: stop the others early.
               controller.abort(err);
@@ -271,6 +322,22 @@ export class Translator {
     return { texts: results.map((t, i) => t ?? req.texts[i]!), stats };
   }
 
+  /**
+   * Cached capability detection. 'none' when disabled in the configuration
+   * or when MEMBRANE cannot say (then asked again after a few seconds).
+   */
+  private async structuredSupport(signal: AbortSignal): Promise<StructuredSupport> {
+    if (this.d.config.structuredOutput === 'off') return 'none';
+    const now = this.d.now();
+    if (this.support && now < this.support.until) return this.support.value;
+    const answer = await this.d.client.structuredOutputSupport(CAPABILITY_TIMEOUT_MS, signal);
+    this.support =
+      answer === undefined
+        ? { value: 'none', until: now + CAPABILITY_RETRY_MS }
+        : { value: answer, until: now + CAPABILITY_TTL_MS };
+    return this.support.value;
+  }
+
   /** The error to report: the first real failure, not a follow-on abort. */
   private primaryError(outcomes: PromiseSettledResult<unknown>[], clientSignal: AbortSignal): unknown {
     if (clientSignal.aborted) return clientSignal.reason;
@@ -289,6 +356,7 @@ export class Translator {
     deadline: number,
     stats: TranslateStats,
     depth: number,
+    support: StructuredSupport,
   ): Promise<Map<string, string>> {
     const { config, client } = this.d;
     let strict = false;
@@ -303,9 +371,12 @@ export class Translator {
         stats.attempts++;
         const messages = buildMessages(req.source, req.target, batch, strict);
         const maxTokens = maxTokensFor(batch, config.maxOutputTokens);
+        const responseFormat = support === 'json_schema' ? responseFormatFor(batch) : undefined;
+        stats.outputFormat =
+          responseFormat === undefined ? 'prompt' : batch.length > MAX_SCHEMA_SEGMENTS ? 'json_object' : 'json_schema';
         const reply = await job.run((ctx) =>
           client.chat(
-            { model: config.model, messages, maxTokens },
+            { model: config.model, messages, maxTokens, ...(responseFormat !== undefined ? { responseFormat } : {}) },
             {
               signal: ctx.signal,
               timeoutMs: Math.min(config.upstreamTimeoutMs, deadline - this.d.now()),
@@ -326,7 +397,7 @@ export class Translator {
             const halves = [batch.slice(0, mid), batch.slice(mid)];
             stats.batches += 1;
             const parts = await Promise.all(
-              halves.map((h) => this.translateBatch(job, req, h, deadline, stats, depth + 1)),
+              halves.map((h) => this.translateBatch(job, req, h, deadline, stats, depth + 1, support)),
             );
             return new Map(parts.flatMap((p) => [...p]));
           }

@@ -149,13 +149,18 @@ and `buildHeaders` (L12117–12145), called from `translate.execute` (L5417):
 
 - `MEMBRANE_MAX_CONCURRENT_DECODE` default **2**; admission of at most **8**
   in-flight chat requests, beyond that `503 SERVER_BUSY`.
-- Client disconnect stops generation **only for streaming requests**. A
-  non-streaming request whose client disconnects keeps decoding until EOG
-  or `max_tokens` (`server.cpp`: the non-streaming path has no disconnect
-  polling; `docs/server.md` "Not implemented"). The bridge therefore enters a
-  drain mode after any abandoned call and starts no new work until
-  `/v1/status` shows no model generating (see security.md), and bounds
-  `max_tokens` per batch.
+- v1.2.0: client disconnect stops generation **only for streaming
+  requests**. A non-streaming request whose client disconnects keeps
+  decoding until EOG or `max_tokens` (`server.cpp`: the non-streaming path
+  has no disconnect polling; `docs/server.md` "Not implemented").
+- v1.2.1 (released 2026-12-17): a non-streaming request stops decoding when
+  its client disconnects (checked per token; `docs/server.md`
+  "Non-streaming cancellation"). Prompt prefill is not interruptible, so
+  MEMBRANE can stay busy for the length of the prefill after a disconnect.
+- Either way the bridge enters a drain mode after any abandoned call and
+  starts no new work until `/v1/status` shows no model generating (see
+  security.md), and bounds `max_tokens` per batch. With v1.2.1 the drain
+  is shorter; it is not removed.
 - No authentication; loopback bind by default. The bridge must never expose
   it to browsers directly.
 

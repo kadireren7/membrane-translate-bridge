@@ -1,0 +1,45 @@
+{
+  "name": "membrane-translate-bridge",
+  "version": "0.1.0",
+  "description": "Secure local translation bridge connecting translate.js to MEMBRANE's OpenAI-compatible inference API.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "membrane-translate-bridge": "dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    ".env.example"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "smoke:package": "node scripts/package-smoke.mjs",
+    "example:fetch": "node examples/translate-js/fetch-translate-js.mjs",
+    "example:serve": "node examples/translate-js/serve.mjs",
+    "start": "node dist/cli.js start"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kadireren7/membrane-translate-bridge.git"
+  },
+  "keywords": [
+    "membrane",
+    "translate-js",
+    "local-llm",
+    "translation",
+    "self-hosted",
+    "openai-compatible"
+  ],
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.0.2"
+  }
+}

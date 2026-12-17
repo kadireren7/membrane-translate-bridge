@@ -464,7 +464,10 @@ describe('upstream failures preserve the original text', () => {
     assert.equal(h.fake.calls.length, 1, 'queued batches must not be sent after cancellation');
     assert.equal(h.bridge.scheduler.stats().jobs, 0);
     assert.equal(h.bridge.scheduler.stats().waiting, 0);
-    assert.ok(h.logs.some((l) => l.includes('CANCELLED')));
+    const cancelled = h.logs.find((l) => l.includes('CANCELLED'));
+    assert.ok(cancelled);
+    // The client is gone, so nothing was sent; the log must not claim 200.
+    assert.ok(!cancelled.includes('"status":200'), cancelled);
   });
 });
 

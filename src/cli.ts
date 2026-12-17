@@ -185,7 +185,7 @@ async function doctor(json: boolean): Promise<number> {
             : 'unknown (capabilities could not be read)';
     }
     info['membraneIdentity'] = config.membraneApiKey
-      ? 'MEMBRANE_API_KEY set (value hidden): selects its workload profile'
+      ? 'MEMBRANE_API_KEY set (value hidden): selects its workload profile on MEMBRANE 1.3+ (ignored by older versions)'
       : 'anonymous MEMBRANE client';
     info['translateJs'] = 'audited against xnx3/translate 93d61fe1 (translate.js 4.2.1.20261212)';
   }

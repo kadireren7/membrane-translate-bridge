@@ -17,7 +17,7 @@ export interface BridgeConfig {
   requestTimeoutMs: number;
   queueTimeoutMs: number;
   upstreamTimeoutMs: number;
-  abortHoldMs: number;
+  drainPollMs: number;
   maxBodyBytes: number;
   maxSegments: number;
   maxSegmentChars: number;
@@ -69,7 +69,7 @@ const INT_SPECS = {
   requestTimeoutMs: { env: 'BRIDGE_REQUEST_TIMEOUT_MS', def: 60_000, min: 1_000, max: 600_000 },
   queueTimeoutMs: { env: 'BRIDGE_QUEUE_TIMEOUT_MS', def: 30_000, min: 100, max: 600_000 },
   upstreamTimeoutMs: { env: 'BRIDGE_UPSTREAM_TIMEOUT_MS', def: 45_000, min: 1_000, max: 600_000 },
-  abortHoldMs: { env: 'BRIDGE_ABORT_HOLD_MS', def: 10_000, min: 0, max: 600_000 },
+  drainPollMs: { env: 'BRIDGE_DRAIN_POLL_MS', def: 1_000, min: 100, max: 60_000 },
   maxBodyBytes: { env: 'BRIDGE_MAX_BODY_BYTES', def: 1_048_576, min: 1_024, max: 16_777_216 },
   maxSegments: { env: 'BRIDGE_MAX_SEGMENTS', def: 500, min: 1, max: 10_000 },
   maxSegmentChars: { env: 'BRIDGE_MAX_SEGMENT_CHARS', def: 2_000, min: 1, max: 100_000 },

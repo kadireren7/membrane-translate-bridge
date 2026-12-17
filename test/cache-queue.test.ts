@@ -56,7 +56,7 @@ describe('cache', () => {
 });
 
 function sched(over: Partial<ConstructorParameters<typeof Scheduler>[0]> = {}): Scheduler {
-  return new Scheduler({ maxConcurrency: 2, maxJobs: 4, queueTimeoutMs: 10_000, abortHoldMs: 0, ...over });
+  return new Scheduler({ maxConcurrency: 2, maxJobs: 4, queueTimeoutMs: 10_000, drainPollMs: 5, probeIdle: async () => true, ...over });
 }
 
 describe('scheduler', () => {
@@ -174,26 +174,49 @@ describe('scheduler', () => {
     }
   });
 
-  it('holds an abandoned slot for abortHoldMs before reuse', async () => {
-    mock.timers.enable({ apis: ['setTimeout'] });
-    try {
-      const s = sched({ maxConcurrency: 1, abortHoldMs: 5000 });
-      const job = s.admit(new AbortController().signal);
-      await job.run(async (ctx) => ctx.holdSlotAfterAbandon());
-      assert.equal(s.stats().held, 1);
-      let started = false;
-      const next = job.run(async () => {
-        started = true;
-      });
-      await Promise.resolve();
-      assert.equal(started, false);
-      mock.timers.tick(5000);
-      await next;
-      assert.equal(started, true);
-      assert.equal(s.stats().held, 0);
-    } finally {
-      mock.timers.reset();
-    }
+  it('after an abandoned call, starts nothing until MEMBRANE is observed idle (no timed release)', async () => {
+    let idle = false;
+    let probes = 0;
+    const s = sched({ maxConcurrency: 2, probeIdle: async () => { probes++; return idle; } });
+    const job = s.admit(new AbortController().signal);
+    await job.run(async (ctx) => ctx.markAbandoned());
+    assert.equal(s.stats().held, 1);
+    assert.equal(s.stats().draining, true);
+    let started = false;
+    const next = job.run(async () => {
+      started = true;
+    });
+    // A free slot exists (1 of 2 held) but nothing may start while draining.
+    while (probes < 5) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(started, false);
+    // New admissions fail fast while the upstream state is unknown.
+    assert.throws(() => s.admit(new AbortController().signal), (e: unknown) => (e as { code?: string }).code === 'UPSTREAM_BUSY');
+    idle = true;
+    await next;
+    assert.equal(started, true);
+    assert.equal(s.stats().held, 0);
+    assert.equal(s.stats().draining, false);
+    job.finish();
+  });
+
+  it('does not probe while another bridge call is still running, and treats probe errors as unknown', async () => {
+    let probes = 0;
+    let fail = true;
+    const s = sched({ maxConcurrency: 2, probeIdle: async () => { probes++; if (fail) throw new Error('x'); return true; } });
+    const job = s.admit(new AbortController().signal);
+    let release!: () => void;
+    const live = job.run(() => new Promise<void>((r) => { release = r; }));
+    await job.run(async (ctx) => ctx.markAbandoned());
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(probes, 0, 'no idle probe while a live call runs (it would report generating)');
+    release();
+    await live;
+    while (probes < 3) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(s.stats().draining, true, 'probe failure must not release the slot');
+    fail = false;
+    while (s.stats().draining) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(s.stats().held, 0);
+    job.finish();
   });
 
   it('rejects queued work and new admissions on shutdown', async () => {

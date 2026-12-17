@@ -1,6 +1,7 @@
 /**
- * Minimal client for exactly two MEMBRANE endpoints:
+ * Minimal client for exactly three MEMBRANE endpoints:
  *   GET  {base}/models
+ *   GET  {base}/status             (idle probe while draining)
  *   POST {base}/chat/completions   (non-streaming)
  *
  * The base URL and model come only from trusted startup configuration.
@@ -144,9 +145,52 @@ export class MembraneClient {
   }
 
   /**
-   * One non-streaming chat completion. `onAbandon` is called when the HTTP
-   * call is given up (timeout or cancellation) while MEMBRANE may still be
-   * generating.
+   * True only when MEMBRANE is known to be generating nothing:
+   * GET {base}/status answers 200 with a `resident_models` array in which no
+   * model is in state "generating", or the connection is refused (no
+   * MEMBRANE process, so no decode). Any other outcome (timeout, HTTP error,
+   * unexpected shape) is "unknown" and returns false.
+   *
+   * `/v1/status` is a MEMBRANE-specific endpoint (docs/server.md, v1.2.0).
+   * "generating" means at least one request is decoding on that model.
+   */
+  async upstreamIdle(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.fetchImpl(`${this.base}/status`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        redirect: 'manual',
+        signal: combined,
+      });
+      text = await readBounded(res, this.maxBytes);
+    } catch (err) {
+      const code = (err as { cause?: { code?: string } }).cause?.code;
+      return !combined.aborted && code === 'ECONNREFUSED';
+    }
+    if (res.status !== 200) return false;
+    let body: JsonValue;
+    try {
+      body = parseStrictJson(text);
+    } catch {
+      return false;
+    }
+    if (!isPlainObject(body) || !Array.isArray(body['resident_models'])) return false;
+    for (const m of body['resident_models']) {
+      if (!isPlainObject(m) || typeof m['state'] !== 'string') return false;
+      if (m['state'] === 'generating') return false;
+    }
+    return true;
+  }
+
+  /**
+   * One non-streaming chat completion. `onAbandon` is called whenever the
+   * call fails after the request may have reached MEMBRANE without a
+   * complete response (timeout, cancellation, connection reset): MEMBRANE
+   * may still be generating it.
    */
   async chat(
     request: { model: string; messages: ChatMessage[]; maxTokens: number },
@@ -183,6 +227,9 @@ export class MembraneClient {
         opts.onAbandon();
         throw new BridgeError(504, ErrorCodes.upstreamTimeout, 'MEMBRANE did not finish in time');
       }
+      // A refused connection never reached MEMBRANE; anything else (reset,
+      // socket error mid-response) leaves the upstream state unknown.
+      if ((err as { cause?: { code?: string } }).cause?.code !== 'ECONNREFUSED') opts.onAbandon();
       throw connectionError(err);
     }
 

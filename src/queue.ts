@@ -9,9 +9,15 @@
  *   monopolize inference while a small request waits.
  * - A waiting task gives up after `queueTimeoutMs`, or as soon as its
  *   request is cancelled.
- * - When an upstream call is abandoned (timeout or client cancellation) the
- *   slot can be held for `abortHoldMs`, because MEMBRANE does not stop a
- *   non-streaming generation when the HTTP connection closes.
+ * - When an upstream call is abandoned (timeout, client cancellation or a
+ *   connection failure after the request was sent), MEMBRANE may still be
+ *   decoding it: MEMBRANE v1.2.0 does not stop a non-streaming generation
+ *   when the HTTP connection closes. The slot stays occupied and the
+ *   scheduler enters DRAIN mode: no new upstream call starts until every
+ *   other bridge call has finished AND `probeIdle()` confirms MEMBRANE is
+ *   not generating. There is no timed release: while the upstream state is
+ *   unknown, the scheduler stays closed (fail closed) and waiting tasks run
+ *   into their queue timeout.
  */
 import { BridgeError, ErrorCodes } from './errors.ts';
 
@@ -19,13 +25,19 @@ export interface SchedulerOptions {
   maxConcurrency: number;
   maxJobs: number;
   queueTimeoutMs: number;
-  abortHoldMs: number;
+  /** Interval between upstream idle probes while draining. */
+  drainPollMs: number;
+  /**
+   * Resolve true only when MEMBRANE is known not to be generating anything.
+   * Resolve false (or reject) when that is unknown.
+   */
+  probeIdle: (signal: AbortSignal) => Promise<boolean>;
 }
 
 export interface TaskContext {
   signal: AbortSignal;
-  /** Keep this slot occupied for abortHoldMs after the task settles. */
-  holdSlotAfterAbandon(): void;
+  /** Mark this call abandoned while MEMBRANE may still be running it. */
+  markAbandoned(): void;
 }
 
 interface Waiter {
@@ -38,6 +50,7 @@ interface Waiter {
 export interface SchedulerStats {
   running: number;
   held: number;
+  draining: boolean;
   waiting: number;
   jobs: number;
   peakRunning: number;
@@ -53,7 +66,8 @@ export class Scheduler {
   private grants = 0;
   private closed = false;
   private readonly waiters: Waiter[] = [];
-  private readonly holdTimers = new Set<NodeJS.Timeout>();
+  private draining = false;
+  private readonly drainStop = new AbortController();
 
   constructor(opts: SchedulerOptions) {
     this.opts = opts;
@@ -63,6 +77,7 @@ export class Scheduler {
     return {
       running: this.running,
       held: this.held,
+      draining: this.draining,
       waiting: this.waiters.length,
       jobs: this.jobs,
       peakRunning: this.peak,
@@ -73,6 +88,11 @@ export class Scheduler {
   admit(signal: AbortSignal): Job {
     if (this.closed) {
       throw new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down', { retryAfterSeconds: 5 });
+    }
+    if (this.draining) {
+      throw new BridgeError(503, ErrorCodes.upstreamBusy, 'waiting for MEMBRANE to finish abandoned generation', {
+        retryAfterSeconds: 5,
+      });
     }
     if (this.jobs >= this.opts.maxJobs) {
       throw new BridgeError(503, ErrorCodes.overloaded, 'too many translation requests in progress', {
@@ -95,7 +115,7 @@ export class Scheduler {
       return Promise.reject(new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down'));
     }
     if (job.signal.aborted) return Promise.reject(job.signal.reason);
-    if (this.running + this.held < this.opts.maxConcurrency && this.waiters.length === 0) {
+    if (!this.draining && this.running + this.held < this.opts.maxConcurrency && this.waiters.length === 0) {
       this.take(job);
       return Promise.resolve();
     }
@@ -134,30 +154,59 @@ export class Scheduler {
     });
   }
 
-  /** @internal Release a slot, optionally holding it for abortHoldMs first. */
-  free(job: Job, hold: boolean): void {
+  /** @internal Release a slot; an abandoned call keeps it and starts a drain. */
+  free(job: Job, abandoned: boolean): void {
     this.running--;
     job.running--;
-    if (hold && this.opts.abortHoldMs > 0 && !this.closed) {
+    if (abandoned && !this.closed) {
       this.held++;
-      const t = setTimeout(() => {
-        this.holdTimers.delete(t);
-        this.held--;
-        this.dispatch();
-      }, this.opts.abortHoldMs);
-      t.unref();
-      this.holdTimers.add(t);
+      if (!this.draining) {
+        this.draining = true;
+        void this.drain();
+      }
       return;
     }
     this.dispatch();
   }
 
-  /** Stop admitting work and reject everything still waiting. */
+  /**
+   * Keep every slot closed until MEMBRANE is observed idle with no bridge
+   * call running. Never releases on a timer.
+   */
+  private async drain(): Promise<void> {
+    const stop = this.drainStop.signal;
+    while (!this.closed) {
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(t);
+          stop.removeEventListener('abort', done);
+          resolve();
+        };
+        const t = setTimeout(done, this.opts.drainPollMs);
+        t.unref();
+        stop.addEventListener('abort', done, { once: true });
+      });
+      if (this.closed) return;
+      if (this.running > 0) continue;
+      let idle = false;
+      try {
+        idle = await this.opts.probeIdle(stop);
+      } catch {
+        idle = false;
+      }
+      if (idle && this.running === 0 && !this.closed) {
+        this.held = 0;
+        this.draining = false;
+        this.dispatch();
+        return;
+      }
+    }
+  }
+
+  /** Stop admitting work/ and reject everything still waiting. */
   shutdown(): void {
     this.closed = true;
-    for (const t of this.holdTimers) clearTimeout(t);
-    this.holdTimers.clear();
-    this.held = 0;
+    this.drainStop.abort();
     const pending = this.waiters.splice(0);
     for (const w of pending) {
       w.reject(new BridgeError(503, ErrorCodes.shuttingDown, 'bridge is shutting down'));
@@ -177,6 +226,7 @@ export class Scheduler {
   }
 
   private dispatch(): void {
+    if (this.draining) return;
     while (this.running + this.held < this.opts.maxConcurrency && this.waiters.length > 0) {
       // Fairness: fewest running tasks for the waiter's request, then the
       // request served least recently (round-robin), then FIFO.
@@ -217,16 +267,16 @@ export class Job {
   /** Run `task` in a global inference slot. */
   async run<T>(task: (ctx: TaskContext) => Promise<T>): Promise<T> {
     await this.scheduler.acquire(this);
-    let hold = false;
+    let abandoned = false;
     try {
       return await task({
         signal: this.signal,
-        holdSlotAfterAbandon: () => {
-          hold = true;
+        markAbandoned: () => {
+          abandoned = true;
         },
       });
     } finally {
-      this.scheduler.free(this, hold);
+      this.scheduler.free(this, abandoned);
     }
   }
 

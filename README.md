@@ -106,7 +106,7 @@ error status. Reference: [docs/api.md](docs/api.md) (includes PowerShell).
 | `src/validation.ts`, `src/strict-json.ts` | request parsing; strict model-output validation |
 | `src/translator.ts` | cache → dedupe → batching → retries → reassembly |
 | `src/queue.ts` | one global fair scheduler (concurrency, admission, timeouts) |
-| `src/membrane-client.ts` | `GET /v1/models`, `POST /v1/chat/completions` only |
+| `src/membrane-client.ts` | `GET /v1/models`, `GET /v1/status`, `POST /v1/chat/completions` only |
 | `src/cache.ts` | bounded in-memory LRU |
 | `src/languages.ts` | explicit translate.js language table |
 
@@ -127,7 +127,7 @@ remaining risks: [docs/security.md](docs/security.md).
 
 | | |
 |---|---|
-| Unit + HTTP integration tests | 101 passing (fake MEMBRANE) |
+| Unit + HTTP integration tests | 105 passing (fake MEMBRANE) |
 | Package smoke | pack → clean install → start → translate: passing |
 | CI | Ubuntu, Windows, macOS × Node 24, 26 |
 | Real browser | translate.js 4.2.1 page against the bridge: rendering, restore, malformed-output preservation, HTML inertness, denied origin |
@@ -140,7 +140,7 @@ See [docs/testing.md](docs/testing.md).
 ## Known limitations
 
 - Not yet validated against a real MEMBRANE model.
-- MEMBRANE keeps decoding a non-streaming request after the client disconnects; the bridge compensates by holding the slot briefly.
+- MEMBRANE keeps decoding a non-streaming request after the client disconnects. After a timeout or cancellation the bridge pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
 - Strings over 2000 characters are rejected, not split.
 - `connectTest.json`, `init.json` and SSE streaming are not implemented.
 - Public HTTPS sites calling a loopback bridge depend on browser Private/Local Network Access rules.

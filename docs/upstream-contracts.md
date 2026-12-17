@@ -127,6 +127,11 @@ and `buildHeaders` (L12117–12145), called from `translate.execute` (L5417):
     `finish_reason` = `"stop"` (EOG token or stop sequence) or `"length"`.
   - `model` omitted → server `default_model`; the bridge always sends the
     explicit configured model.
+- `GET /v1/status` (MEMBRANE-specific, `docs/server.md`; `handle_status` in
+  `server.cpp`): `resident_models[].state` is one of `loading`, `ready`,
+  `generating`, `unloading`, `error`; `generating` means at least one request
+  is decoding on that model (`decode_inflight > 0`). Used only as the idle
+  probe while draining.
 - `GET /health` (`{"status":"ok","version":…}`) is used only by `doctor`.
 
 ### Errors (frozen contract `{"error":{"code","message"}}`)
@@ -147,9 +152,10 @@ and `buildHeaders` (L12117–12145), called from `translate.execute` (L5417):
 - Client disconnect stops generation **only for streaming requests**. A
   non-streaming request whose client disconnects keeps decoding until EOG
   or `max_tokens` (`server.cpp`: the non-streaming path has no disconnect
-  polling; `docs/server.md` "Not implemented"). The bridge therefore keeps an
-  abandoned slot occupied for `BRIDGE_ABORT_HOLD_MS` and bounds `max_tokens`
-  per batch.
+  polling; `docs/server.md` "Not implemented"). The bridge therefore enters a
+  drain mode after any abandoned call and starts no new work until
+  `/v1/status` shows no model generating (see security.md), and bounds
+  `max_tokens` per batch.
 - No authentication; loopback bind by default. The bridge must never expose
   it to browsers directly.
 

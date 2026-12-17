@@ -61,7 +61,7 @@ upstream URL, model or prompt.
 | 503 | `BRIDGE_OVERLOADED` | too many requests already admitted (`Retry-After`) |
 | 503 | `QUEUE_TIMEOUT` | waited too long for an inference slot (`Retry-After`) |
 | 503 | `UPSTREAM_UNAVAILABLE` | MEMBRANE not reachable |
-| 503 | `UPSTREAM_BUSY` | MEMBRANE kept answering `SERVER_BUSY` after retries |
+| 503 | `UPSTREAM_BUSY` | MEMBRANE kept answering `SERVER_BUSY` after retries, or the bridge is draining: an abandoned call may still be decoding in MEMBRANE (`Retry-After`) |
 | 503 | `MODEL_NOT_AVAILABLE` | the configured model is not registered in MEMBRANE |
 | 503 | `SHUTTING_DOWN` | bridge is stopping |
 | 504 | `UPSTREAM_TIMEOUT` | one MEMBRANE call exceeded `BRIDGE_UPSTREAM_TIMEOUT_MS` |
@@ -90,7 +90,7 @@ No auth. Calls MEMBRANE `GET /v1/models` (never inference) and checks that
 `MEMBRANE_MODEL` is registered.
 
 - `200 {"status":"ready","model":"…","upstream":"reachable"}`
-- `503 {"status":"not_ready","reason":"MODEL_NOT_AVAILABLE"|"UPSTREAM_UNAVAILABLE"|"UPSTREAM_TIMEOUT"|"UPSTREAM_ERROR","message":"…"}`
+- `503 {"status":"not_ready","reason":"MODEL_NOT_AVAILABLE"|"UPSTREAM_UNAVAILABLE"|"UPSTREAM_TIMEOUT"|"UPSTREAM_ERROR"|"UPSTREAM_DRAINING","message":"…"}`
 
 ## `OPTIONS` (CORS preflight)
 

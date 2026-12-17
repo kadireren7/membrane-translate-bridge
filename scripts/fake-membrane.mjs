@@ -3,7 +3,7 @@
  * FAKE MEMBRANE for demos and protocol testing. It does NOT translate.
  *
  * It implements just enough of MEMBRANE's API (GET /health, GET /v1/models,
- * POST /v1/chat/completions) for the bridge, and returns a deterministic
+ * GET /v1/status, POST /v1/chat/completions) for the bridge, and returns a deterministic
  * marker instead of a translation, e.g. "Hello" -> "[german] Hélló".
  *
  * Usage:
@@ -60,6 +60,9 @@ function targetOf(system) {
 
 const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health') return json(res, 200, { status: 'ok', version: 'fake' });
+  if (req.method === 'GET' && req.url === '/v1/status') {
+    return json(res, 200, { running: true, version: 'fake', resident_models: [{ model, state: 'ready' }] });
+  }
   if (req.method === 'GET' && req.url === '/v1/models') {
     return json(res, 200, { object: 'list', data: [{ id: model, object: 'model', created: 0, owned_by: 'fake' }] });
   }

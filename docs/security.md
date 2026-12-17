@@ -22,13 +22,40 @@ websites, rebinding attackers or page content control inference.
 | Unbounded memory | body limit (Content-Length + streaming count), string/total limits, bounded queue, bounded LRU cache (entries + bytes + TTL), bounded upstream response size, header size 16 KiB | unit |
 | Queue exhaustion / one page monopolizing inference | global concurrency (default 2), admitted-request bound with `503 Retry-After`, queue timeout, fair dispatch (fewest running, then least recently served) | unit |
 | Retry amplification | ≤ `BRIDGE_MAX_RETRIES` for transient errors; malformed output: one split into halves + one stricter retry per half; timeouts never retried; all bounded by the request deadline | unit |
-| Upstream still running after abort | abandoned slot held for `BRIDGE_ABORT_HOLD_MS`; `max_tokens` bounded per batch; MEMBRANE's own decode limit (2) still applies | unit |
+| Upstream still running after abort | drain mode: no new upstream call until MEMBRANE `/v1/status` reports idle; unknown state keeps the bridge closed; `max_tokens` bounded per batch | unit + HTTP integration (fake MEMBRANE that keeps decoding after disconnect) |
 | Unsafe parsing / duplicate JSON keys | strict JSON parser: rejects duplicate keys, trailing/leading prose, lone surrogates, deep nesting; null-prototype objects | unit |
 | Partial or fabricated translations | exact id coverage (no missing/duplicate/unexpected ids), count, types, length bound, non-empty, placeholder/URL multiset preserved, `finish_reason == "stop"`; any failure fails the whole request; source text is never returned as a "translation" | unit + browser |
 | HTML/script injection via model output | bridge returns JSON strings only (`application/json`, `nosniff`, `default-src 'none'` CSP on responses); translate.js applies text via `nodeValue` / properties; the safe demo uses `textContent` | browser |
 | Sensitive logging | logger type only accepts metadata; tests assert keys and page text never appear | unit |
 | Secrets in git | `.env*` ignored, `.env.example` has empty values; tests use dummy keys | review |
 | Request smuggling | Node's llhttp parser in strict mode (no `insecureHTTPParser`); malformed requests answered `400` by `clientError` | review |
+
+## Concurrency guarantee
+
+`BRIDGE_MAX_CONCURRENCY` (default 2) bounds the bridge's upstream calls
+across all requests. MEMBRANE v1.2.0 keeps decoding a non-streaming request
+after its HTTP connection closes, so an abandoned call (bridge timeout,
+browser cancelled, connection reset) may still occupy MEMBRANE after the
+bridge stopped waiting. A fixed cooldown cannot prove it finished, so the
+bridge does not use one:
+
+1. The abandoned call keeps its slot.
+2. The scheduler enters **drain mode**: no new upstream call starts, new
+   translation requests get `503 UPSTREAM_BUSY` (`Retry-After`), `/ready`
+   answers `503 UPSTREAM_DRAINING`.
+3. When no other bridge call is running, it polls `GET /v1/status` every
+   `BRIDGE_DRAIN_POLL_MS`. Only a `200` whose `resident_models` contain
+   no model in state `generating`, or a refused connection (no MEMBRANE
+   process), ends the drain. Timeouts, HTTP errors and unexpected shapes
+   count as unknown and keep the bridge closed.
+
+Consequences: as long as MEMBRANE's `/v1/status` is accurate, MEMBRANE
+never decodes more than `BRIDGE_MAX_CONCURRENCY` bridge requests at once.
+Work from *other* MEMBRANE clients also shows as `generating` and delays
+the end of a drain (conservative). If MEMBRANE is hung in `generating`,
+the bridge stays unavailable until it recovers or is restarted; that is the
+intended fail-closed behavior. MEMBRANE's own
+`MEMBRANE_MAX_CONCURRENT_DECODE` remains the hard ceiling in any case.
 
 ## Prompt injection
 

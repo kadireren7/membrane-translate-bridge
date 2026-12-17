@@ -30,7 +30,7 @@ never printed.
 | `BRIDGE_REQUEST_TIMEOUT_MS` | `60000` | Whole-request deadline including queueing and retries. |
 | `BRIDGE_QUEUE_TIMEOUT_MS` | `30000` (≤ request timeout) | Max wait for an inference slot. |
 | `BRIDGE_UPSTREAM_TIMEOUT_MS` | `45000` (≤ request timeout) | One MEMBRANE call. Timeouts are not retried. |
-| `BRIDGE_ABORT_HOLD_MS` | `10000` | After an upstream call is abandoned (timeout/client gone) its slot stays occupied this long, because MEMBRANE keeps decoding non-streaming requests after disconnect. |
+| `BRIDGE_DRAIN_POLL_MS` | `1000` | Poll interval of MEMBRANE `GET /v1/status` while draining. After an upstream call is abandoned (timeout, client gone, connection reset) MEMBRANE may still be decoding it, so the bridge starts **no** new upstream call until all its other calls finished and `/v1/status` shows no model `generating` (or MEMBRANE refuses connections). There is no timed release; see [security.md](security.md#concurrency-guarantee). Range 100–60000. |
 | `BRIDGE_MAX_RETRIES` | `2` | Extra attempts for transient failures (busy, connection, 5xx). |
 
 ## Input limits

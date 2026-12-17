@@ -60,6 +60,12 @@ export class FakeMembrane {
   modelListCalls = 0;
   inFlight = 0;
   peakInFlight = 0;
+  /** Requests still being "generated" (responder not finished), even if the client went away. */
+  decoding = 0;
+  peakDecoding = 0;
+  /** How GET /v1/status behaves. */
+  statusMode: 'normal' | 'error' | 'malformed' = 'normal';
+  statusCalls = 0;
   url = '';
 
   constructor() {
@@ -86,6 +92,14 @@ export class FakeMembrane {
       res.end(JSON.stringify({ object: 'list', data: this.models.map((id) => ({ id, object: 'model', created: 1, owned_by: 'membrane' })) }));
       return;
     }
+    if (req.method === 'GET' && req.url === '/v1/status') {
+      this.statusCalls++;
+      if (this.statusMode === 'error') return sendError(res, 500, 'INTERNAL');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (this.statusMode === 'malformed') return void res.end('{"running":true}');
+      res.end(JSON.stringify({ running: true, version: '1.2.0', resident_models: [{ model: TEST_MODEL, state: this.decoding > 0 ? 'generating' : 'ready' }] }));
+      return;
+    }
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: 'ok', version: '1.2.0' }));
@@ -104,10 +118,14 @@ export class FakeMembrane {
       res.on('close', () => {
         this.inFlight--;
       });
+      this.decoding++;
+      this.peakDecoding = Math.max(this.peakDecoding, this.decoding);
       try {
         await this.responder(call, res, req);
       } catch {
-        if (!res.headersSent) sendError(res, 500, 'GENERATION_FAILED');
+        if (!res.headersSent && !res.destroyed) sendError(res, 500, 'GENERATION_FAILED');
+      } finally {
+        this.decoding--;
       }
       return;
     }
@@ -140,7 +158,7 @@ export function testConfig(upstreamUrl: string, overrides: Record<string, string
     MEMBRANE_MODEL: TEST_MODEL,
     BRIDGE_API_KEY: TEST_KEY,
     BRIDGE_ALLOWED_ORIGINS: TEST_ORIGIN,
-    BRIDGE_ABORT_HOLD_MS: '0',
+    BRIDGE_DRAIN_POLL_MS: '100',
     ...overrides,
   });
 }

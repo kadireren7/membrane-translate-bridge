@@ -468,6 +468,71 @@ describe('upstream failures preserve the original text', () => {
   });
 });
 
+describe('abandoned upstream work (MEMBRANE keeps decoding after disconnect)', () => {
+  it('keeps actual upstream decodes within the limit after a timeout, and recovers once MEMBRANE is idle', async () => {
+    h = await startHarness({ BRIDGE_MAX_CONCURRENCY: '1', BRIDGE_UPSTREAM_TIMEOUT_MS: '1000', BRIDGE_REQUEST_TIMEOUT_MS: '5000' });
+    const gate = new Gate();
+    h.fake.responder = async (call, res) => {
+      await gate.wait();
+      if (!res.destroyed) sendChat(res, upperTranslation(call));
+    };
+    const first = await postTranslate(h, ['a']);
+    assert.equal(first.status, 504);
+    assert.equal(h.fake.decoding, 1, 'fake MEMBRANE is still generating the abandoned request');
+    assert.equal(h.bridge.scheduler.stats().draining, true);
+
+    const ready = await fetch(`${h.base}/ready`);
+    assert.equal(ready.status, 503);
+    assert.equal(((await ready.json()) as Record<string, unknown>)['reason'], 'UPSTREAM_DRAINING');
+
+    const blocked = await postTranslate(h, ['b']);
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.body['code'], 'UPSTREAM_BUSY');
+    assert.equal(h.fake.calls.length, 1, 'no new upstream call while the abandoned one may still run');
+
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(h.bridge.scheduler.stats().draining, true, 'no timed release');
+    gate.open();
+    while (h.bridge.scheduler.stats().draining) await new Promise((r) => setTimeout(r, 10));
+    const after = await postTranslate(h, ['c']);
+    assert.equal(after.status, 200);
+    assert.equal(h.fake.peakDecoding, 1, 'MEMBRANE never ran more than BRIDGE_MAX_CONCURRENCY decodes');
+  });
+
+  it('stays closed while /v1/status is unavailable or malformed (unknown state)', async () => {
+    h = await startHarness({ BRIDGE_UPSTREAM_TIMEOUT_MS: '1000', BRIDGE_REQUEST_TIMEOUT_MS: '5000' });
+    const gate = new Gate();
+    h.fake.responder = async (call, res) => {
+      await gate.wait();
+      if (!res.destroyed) sendChat(res, upperTranslation(call));
+    };
+    h.fake.statusMode = 'error';
+    assert.equal((await postTranslate(h, ['a'])).status, 504);
+    gate.open();
+    while (h.fake.decoding > 0) await new Promise((r) => setTimeout(r, 10));
+    const probesBefore = h.fake.statusCalls;
+    while (h.fake.statusCalls < probesBefore + 2) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(h.bridge.scheduler.stats().draining, true);
+    h.fake.statusMode = 'malformed';
+    const p2 = h.fake.statusCalls;
+    while (h.fake.statusCalls < p2 + 2) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(h.bridge.scheduler.stats().draining, true);
+    h.fake.statusMode = 'normal';
+    while (h.bridge.scheduler.stats().draining) await new Promise((r) => setTimeout(r, 10));
+    assert.equal((await postTranslate(h, ['b'])).status, 200);
+  });
+
+  it('releases when MEMBRANE is gone (connection refused means nothing is decoding)', async () => {
+    h = await startHarness({ BRIDGE_UPSTREAM_TIMEOUT_MS: '1000', BRIDGE_REQUEST_TIMEOUT_MS: '5000' });
+    h.fake.responder = () => new Promise<void>(() => {});
+    assert.equal((await postTranslate(h, ['a'])).status, 504);
+    assert.equal(h.bridge.scheduler.stats().draining, true);
+    await h.fake.stop();
+    while (h.bridge.scheduler.stats().draining) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(h.bridge.scheduler.stats().held, 0);
+  });
+});
+
 describe('global concurrency', () => {
   it('never exceeds two upstream calls across many concurrent requests', async () => {
     h = await startHarness({ BRIDGE_BATCH_MAX_SEGMENTS: '2' });

@@ -307,7 +307,7 @@ export class Translator {
             {
               signal: ctx.signal,
               timeoutMs: Math.min(config.upstreamTimeoutMs, deadline - this.d.now()),
-              onAbandon: ctx.holdSlotAfterAbandon,
+              onAbandon: ctx.markAbandoned,
             },
           ),
         );

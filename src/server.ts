@@ -152,7 +152,8 @@ export class BridgeServer {
       maxConcurrency: config.maxConcurrency,
       maxJobs: config.maxQueue,
       queueTimeoutMs: config.queueTimeoutMs,
-      abortHoldMs: config.abortHoldMs,
+      drainPollMs: config.drainPollMs,
+      probeIdle: (signal) => this.client.upstreamIdle(3_000, signal),
     });
     this.modelGuard = new ModelGuard(this.client, config.model, this.now);
     this.translator = new Translator({
@@ -245,8 +246,16 @@ export class BridgeServer {
       if (path === '/health') {
         this.sendJson(res, 200, { status: 'ok', service: SERVICE_NAME, version: VERSION });
       } else if (path === '/ready') {
-        const r = await this.modelGuard.readiness();
-        this.sendJson(res, r.status, r.body);
+        if (this.scheduler.stats().draining) {
+          this.sendJson(res, 503, {
+            status: 'not_ready',
+            reason: 'UPSTREAM_DRAINING',
+            message: 'waiting for MEMBRANE to finish abandoned generation before starting new work',
+          });
+        } else {
+          const r = await this.modelGuard.readiness();
+          this.sendJson(res, r.status, r.body);
+        }
       } else if (path === '/language.json') {
         this.verifier.verify(req);
         await this.readBody(req);

@@ -77,8 +77,9 @@ Tiny smoke-test models are likely to fail validation or translate poorly.
 
 - Real MEMBRANE inference has not been run with this bridge yet (no
   installation on the build machine).
-- MEMBRANE does not cancel non-streaming generation on disconnect; the
-  bridge holds the slot for `BRIDGE_ABORT_HOLD_MS` instead.
+- MEMBRANE does not cancel non-streaming generation on disconnect. After
+  an abandoned call the bridge starts no new work until MEMBRANE's
+  `/v1/status` reports idle (it answers `503 UPSTREAM_BUSY` meanwhile).
 - Strings longer than `BRIDGE_MAX_SEGMENT_CHARS` (2000) are rejected, not split.
 - `connectTest.json`, `init.json` and SSE (`stream=1`) are not implemented.
 - A bearer key in page JavaScript is visible to that page's users: use it

@@ -164,6 +164,34 @@ and `buildHeaders` (L12117–12145), called from `translate.execute` (L5417):
 - No authentication; loopback bind by default. The bridge must never expose
   it to browsers directly.
 
+### MEMBRANE v1.3 additions (optional, detected)
+
+Audited on the v1.3 development branch (milestones N–R) and run against a
+local build. The bridge uses only these:
+
+- `GET /membrane/v1/capabilities`: `response_format` lists `json_schema`
+  and `structured_output.enforcement` is `"grammar"`. MEMBRANE 1.2.x
+  answers 404, and then the bridge sends no `response_format` (1.2.x would
+  reject it with `400 UNSUPPORTED_RESPONSE_FORMAT`).
+- `response_format: {"type":"json_schema", …}`: enforced token by token by
+  a llama.cpp grammar and re-validated by MEMBRANE. The subset the bridge
+  uses is `type`, `properties`, `required`, `additionalProperties: false`,
+  `items`, `minItems`/`maxItems` and `enum` (≤ 256 values). That guarantees
+  the shape, not the translation.
+- `Authorization: Bearer <client key>`: selects the client's workload
+  profile. `X-Membrane-Deadline-Ms`: the deadline for one call.
+- New error codes and how the bridge handles them:
+
+| Status | Code | Bridge handling |
+|---|---|---|
+| 429 | `WORKLOAD_QUEUE_FULL` (with `Retry-After`) | retried with bounded backoff |
+| 500 | `STRUCTURED_OUTPUT_INVALID` | treated as invalid model output: smaller batches, one stricter retry, then `502 INVALID_MODEL_OUTPUT` |
+| 503 | `DEADLINE_EXCEEDED` | `504 UPSTREAM_TIMEOUT`, no retry |
+| 503 | `RESOURCE_BUDGET_EXCEEDED` | `502`, no retry, points to `membrane budget status` |
+| 403/400 | `PROFILE_NOT_ALLOWED`, `UNKNOWN_PROFILE` | `502`, no retry, points to `MEMBRANE_API_KEY` |
+| 400 | `MAX_TOKENS_EXCEEDS_PROFILE` | `502`, no retry, points to `BRIDGE_MAX_OUTPUT_TOKENS` |
+| 400 | `UNSUPPORTED_SCHEMA`, `SCHEMA_TOO_COMPLEX`, `UNSUPPORTED_RESPONSE_FORMAT`, `GRAMMAR_COMPILE_FAILED` | `502`, no retry |
+
 ## Open questions
 
 1. **Official custom-API path.** The audited source has no separate

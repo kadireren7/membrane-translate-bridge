@@ -19,6 +19,7 @@ translate.js  ──POST /translate.json──▶  bridge (127.0.0.1:8643)  ─�
 
 - Accepts translate.js's own request format (`from`, `to`, `text`) and returns its response format.
 - Sends page text to MEMBRANE as structured data with a translation-only instruction.
+- With MEMBRANE v1.3, asks for grammar-enforced JSON in the exact output shape (detected, never assumed).
 - Strictly validates every model reply; on any failure returns an error, so translate.js keeps the original text.
 - Batches and de-duplicates strings, runs at most 2 inference calls at once across all requests, and caches results in memory.
 - Binds to loopback, requires a bearer key, and only answers allowlisted browser origins.
@@ -57,8 +58,14 @@ Authentication:       enabled (Authorization: Bearer)
 ## MEMBRANE prerequisites
 
 - MEMBRANE v1.2.0 or later running locally: `membrane serve` (or `membrane service start`).
+  v1.3.0 is recommended: grammar-enforced JSON, cancellation of abandoned
+  requests, and workload profiles.
 - A registered multilingual, instruction-tuned chat model: `membrane model add <name> <file.gguf>`.
 - Set `MEMBRANE_MODEL` to that exact name. The bridge never guesses a model.
+- Optional with v1.3: run the bridge as MEMBRANE's low-priority `translation`
+  workload, so it waits behind your interactive use:
+  `membrane profile add-client translate-bridge --profile translation`, then
+  put the printed key in `MEMBRANE_API_KEY`. That key is not the browser key.
 
 Translation quality is entirely the model's. MEMBRANE runs inference; it does
 not make a model good at translation. Tiny smoke-test models often echo the
@@ -127,21 +134,23 @@ remaining risks: [docs/security.md](docs/security.md).
 
 | | |
 |---|---|
-| Unit + HTTP integration tests | 106 passing (fake MEMBRANE) |
+| Unit + HTTP integration tests | 126 passing (fake MEMBRANE) |
 | Package smoke | pack → clean install → start → translate: passing |
 | CI | Ubuntu, Windows, macOS × Node 24, 26 |
 | Real browser | translate.js 4.2.1 page against the bridge (fake and real model): rendering, restore, malformed-output preservation, HTML inertness, denied origin |
 | Offline | browser-level egress blocked by CSP and observed; no process-level isolation |
-| Real MEMBRANE inference | smoke run on Windows: MEMBRANE 1.2.0 + Qwen2.5-1.5B-Instruct Q4_K_M; validated translations, cache, drain after timeout, upstream-down handling; translate.js page rendered real output (not a benchmark) |
+| Real MEMBRANE inference | Windows, CPU, Qwen2.5-1.5B-Instruct Q4_K_M: MEMBRANE 1.2.0 smoke (translations, cache, drain after timeout, upstream down; translate.js page rendered real output), and the v1.3 build with grammar-enforced vs prompt-only JSON on 8 fixed requests (8/8 valid both ways; two clear mistranslations; see testing.md). Not a benchmark |
 | translate.js maintainer | **not yet confirmed** |
 
 See [docs/testing.md](docs/testing.md).
 
 ## Known limitations
 
-- Validated only by a small smoke run with one model on one Windows machine; no load testing, no Linux/macOS real inference.
+- Validated only by small runs with one model on one Windows machine; no load testing, no Linux/macOS real inference.
+- Valid JSON is not a correct translation: the 1.5B model produced fluent mistranslations that no validation can catch.
 - translate.js splits URLs into separate strings, so URL fragments can be translated as words.
-- MEMBRANE keeps decoding a non-streaming request after the client disconnects. After a timeout or cancellation the bridge pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
+- MEMBRANE 1.2.0 keeps decoding a non-streaming request after the client disconnects; 1.2.1+ stops at the next token but cannot interrupt the prompt prefill. After a timeout or cancellation the bridge therefore pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
+- Grammar-enforced JSON made each call about 35% slower on CPU in our run; `BRIDGE_STRUCTURED_OUTPUT=off` turns it off.
 - Strings over 2000 characters are rejected, not split.
 - `connectTest.json`, `init.json` and SSE streaming are not implemented.
 - Public HTTPS sites calling a loopback bridge depend on browser Private/Local Network Access rules.

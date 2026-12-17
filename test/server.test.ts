@@ -642,7 +642,7 @@ describe('untrusted content', () => {
 });
 
 describe('egress', () => {
-  it('only ever contacts the configured MEMBRANE base URL', async () => {
+  it('only ever contacts the configured MEMBRANE base URL (and its fixed capabilities path)', async () => {
     const { FakeMembrane, testConfig } = await import('./helpers.ts');
     const { BridgeServer } = await import('../src/server.ts');
     const fake = await new FakeMembrane().start();
@@ -667,7 +667,9 @@ describe('egress', () => {
         body: `to=english&text=${encodeURIComponent('["see https://evil.test/x"]')}&model=other&upstream=http://evil.test`,
       });
       assert.ok(urls.length >= 2);
-      for (const u of urls) assert.ok(u.startsWith(`${fake.url}/`), u);
+      const capabilities = `${fake.url.replace(/\/v1$/, '')}/membrane/v1/capabilities`;
+      for (const u of urls) assert.ok(u.startsWith(`${fake.url}/`) || u === capabilities, u);
+      assert.ok(urls.includes(capabilities));
       assert.ok(fake.calls.every((c) => c.body.model === 'test-model'));
     } finally {
       await bridge.close(100);

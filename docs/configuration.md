@@ -55,6 +55,25 @@ tokens overhead per string.
 | `BRIDGE_MAX_OUTPUT_TOKENS` | `2048` | Ceiling for `max_tokens`. Each batch requests `min(ceiling, 32 + Σ(2 × est + 16))`. A string whose reserve alone exceeds the ceiling is rejected with 413. |
 | `BRIDGE_MAX_UPSTREAM_RESPONSE_BYTES` | `1048576` | Larger MEMBRANE responses are rejected. |
 
+Batch size is **not** derived from the hardware. MEMBRANE plans each
+request's context from its own prompt and `max_tokens` (the response's
+`membrane.context`), and refuses one that cannot fit (`NO_FEASIBLE_CONTEXT`,
+`CTX_TOO_SMALL_FOR_PROMPT`). The limits above therefore bound latency, the
+amount of work lost when one batch fails, and how much a small model is asked
+to keep consistent. They are not a capacity estimate. A GPU does not make
+large batches more reliable, so hardware-aware batch sizing was not added.
+
+## MEMBRANE v1.3 integration (optional)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `BRIDGE_STRUCTURED_OUTPUT` | `auto` | `auto`: if `GET /membrane/v1/capabilities` lists `json_schema` with `"enforcement": "grammar"`, each batch is sent with a `response_format` that pins the exact output shape: a `translations` array with exactly one entry per segment, `id` limited to that batch's ids, and `text` a string. Batches over 256 strings use `json_object`. The answer is cached for 60 s; if MEMBRANE cannot be asked, the bridge uses the prompt-only path and asks again after 5 s. Older MEMBRANE has no such endpoint (404), so nothing changes for it. The bridge's strict validation runs either way. `off`: never send `response_format`. |
+| `MEMBRANE_API_KEY` | not set | A MEMBRANE client key, created with `membrane profile add-client translate-bridge --profile translation`. It is sent as `Authorization: Bearer` on chat completions only, so MEMBRANE schedules the bridge's work under its low-priority `translation` profile (priority 30, one at a time, bounded queue). It must differ from `BRIDGE_API_KEY`, and it is never logged or shown by `doctor`. Without it, MEMBRANE treats the bridge as an anonymous client. |
+
+The bridge also sends `X-Membrane-Deadline-Ms` (the time left for that call)
+on every chat completion. MEMBRANE v1.3 stops queued or running work at that
+deadline; older versions ignore the header.
+
 ## Cache (memory only)
 
 | Variable | Default | Notes |

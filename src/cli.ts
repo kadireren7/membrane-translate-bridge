@@ -173,6 +173,20 @@ async function doctor(json: boolean): Promise<number> {
         detail: err instanceof BridgeError ? err.message : 'MEMBRANE is not reachable',
       });
     }
+    if (config.structuredOutput === 'off') {
+      info['structuredOutput'] = 'off (BRIDGE_STRUCTURED_OUTPUT=off)';
+    } else {
+      const support = await client.structuredOutputSupport(3_000);
+      info['structuredOutput'] =
+        support === 'json_schema'
+          ? 'grammar-enforced json_schema (MEMBRANE v1.3+)'
+          : support === 'none'
+            ? 'prompt-only JSON (MEMBRANE does not advertise json_schema)'
+            : 'unknown (capabilities could not be read)';
+    }
+    info['membraneIdentity'] = config.membraneApiKey
+      ? 'MEMBRANE_API_KEY set (value hidden): selects its workload profile'
+      : 'anonymous MEMBRANE client';
     info['translateJs'] = 'audited against xnx3/translate 93d61fe1 (translate.js 4.2.1.20261212)';
   }
 
@@ -183,6 +197,8 @@ async function doctor(json: boolean): Promise<number> {
     out(`MEMBRANE Translation Bridge doctor (${VERSION})`);
     for (const c of checks) out(`  ${c.ok ? (c.warn ? 'WARN' : ' OK ') : 'FAIL'}  ${c.name}: ${c.detail}`);
     if (info['membraneVersion']) out(`  info  MEMBRANE version: ${String(info['membraneVersion'])}`);
+    if (info['structuredOutput']) out(`  info  structured output: ${String(info['structuredOutput'])}`);
+    if (info['membraneIdentity']) out(`  info  MEMBRANE identity: ${String(info['membraneIdentity'])}`);
     out(failed === 0 ? 'All checks passed.' : `${failed} check(s) failed.`);
   }
   return failed === 0 ? 0 : 1;

@@ -139,6 +139,7 @@ export class BridgeServer {
     this.client = new MembraneClient({
       baseUrl: config.membraneBaseUrl,
       maxResponseBytes: config.maxUpstreamResponseBytes,
+      apiKey: config.membraneApiKey,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
     this.cache = new TranslationCache({
@@ -327,6 +328,7 @@ export class BridgeServer {
       log.cacheMisses = result.stats.uniqueMisses;
       log.batches = result.stats.batches;
       log.attempts = result.stats.attempts;
+      log.outputFormat = result.stats.outputFormat;
       this.sendJson(res, 200, {
         result: 1,
         info: 'success',

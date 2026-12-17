@@ -13,6 +13,7 @@ export interface RequestLogEntry {
   cacheMisses?: number;
   batches?: number;
   attempts?: number;
+  outputFormat?: string;
   error?: string;
 }
 
@@ -30,6 +31,7 @@ export function createLogger(format: 'text' | 'json', write: (line: string) => v
     if (e.cacheMisses !== undefined) parts.push(`cache_misses=${e.cacheMisses}`);
     if (e.batches !== undefined) parts.push(`batches=${e.batches}`);
     if (e.attempts !== undefined) parts.push(`attempts=${e.attempts}`);
+    if (e.outputFormat !== undefined) parts.push(`output=${e.outputFormat}`);
     if (e.error !== undefined) parts.push(`error=${e.error}`);
     write(`${parts.join(' ')}\n`);
   };

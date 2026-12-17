@@ -34,10 +34,14 @@ websites, rebinding attackers or page content control inference.
 
 `BRIDGE_MAX_CONCURRENCY` (default 2) bounds the bridge's upstream calls
 across all requests. MEMBRANE v1.2.0 keeps decoding a non-streaming request
-after its HTTP connection closes, so an abandoned call (bridge timeout,
-browser cancelled, connection reset) may still occupy MEMBRANE after the
-bridge stopped waiting. A fixed cooldown cannot prove it finished, so the
-bridge does not use one:
+after its HTTP connection closes. MEMBRANE v1.2.1 stops decoding within one
+token of the disconnect (measured 0.06–0.11 s), but it still finishes the
+prompt prefill first (measured up to ~3 s for a long batch on CPU), and the
+bridge cannot tell which MEMBRANE version or state it is talking to. So an
+abandoned call (bridge timeout, browser cancelled, connection reset) may
+still occupy MEMBRANE after the bridge stopped waiting. A fixed cooldown
+cannot prove it finished, so the bridge does not use one, with either
+version:
 
 1. The abandoned call keeps its slot.
 2. The scheduler enters **drain mode**: no new upstream call starts, new

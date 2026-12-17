@@ -80,9 +80,11 @@ Tiny smoke-test models are likely to fail validation or translate poorly.
   echoed strings). No load testing.
 - translate.js sends URL pieces as separate strings; a URL path fragment
   can come back translated (text only).
-- MEMBRANE does not cancel non-streaming generation on disconnect. After
-  an abandoned call the bridge starts no new work until MEMBRANE's
-  `/v1/status` reports idle (it answers `503 UPSTREAM_BUSY` meanwhile).
+- MEMBRANE v1.2.0 does not cancel non-streaming generation on disconnect;
+  v1.2.1 does, after the prompt prefill. With either, after an abandoned
+  call the bridge starts no new work until MEMBRANE's `/v1/status` reports
+  idle (it answers `503 UPSTREAM_BUSY` meanwhile). MEMBRANE v1.2.1 is
+  recommended.
 - Strings longer than `BRIDGE_MAX_SEGMENT_CHARS` (2000) are rejected, not split.
 - `connectTest.json`, `init.json` and SSE (`stream=1`) are not implemented.
 - A bearer key in page JavaScript is visible to that page's users: use it

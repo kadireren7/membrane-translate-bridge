@@ -32,7 +32,12 @@ export interface BridgeConfig {
   cacheMaxBytes: number;
   cacheTtlMs: number;
   logFormat: 'text' | 'json';
-  /** 'auto': use MEMBRANE's grammar-enforced JSON output when it advertises it (v1.3+). */
+  /**
+   * 'auto': use MEMBRANE's grammar-enforced JSON output when it advertises it
+   * (v1.3+). Default 'off': in the only measurement (Qwen2.5-1.5B, CPU) it
+   * was ~35% slower and changed no structural outcome; strict validation
+   * runs either way.
+   */
   structuredOutput: 'auto' | 'off';
   /** Optional MEMBRANE client key (`membrane profile add-client`); selects a workload profile. */
   membraneApiKey: string | undefined;
@@ -214,7 +219,7 @@ export function loadConfig(env: Env = process.env): BridgeConfig {
 
   const cacheEnabled = readBool(env, 'BRIDGE_CACHE_ENABLED', true, problems);
 
-  const structuredRaw = (env.BRIDGE_STRUCTURED_OUTPUT ?? 'auto').trim().toLowerCase();
+  const structuredRaw = (env.BRIDGE_STRUCTURED_OUTPUT ?? 'off').trim().toLowerCase();
   if (structuredRaw !== 'auto' && structuredRaw !== 'off') {
     problems.push('BRIDGE_STRUCTURED_OUTPUT must be auto or off');
   }

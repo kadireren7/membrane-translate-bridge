@@ -174,7 +174,7 @@ async function doctor(json: boolean): Promise<number> {
       });
     }
     if (config.structuredOutput === 'off') {
-      info['structuredOutput'] = 'off (BRIDGE_STRUCTURED_OUTPUT=off)';
+      info['structuredOutput'] = 'prompt-only JSON (BRIDGE_STRUCTURED_OUTPUT=off, the default; set auto to use MEMBRANE grammar enforcement)';
     } else {
       const support = await client.structuredOutputSupport(3_000);
       info['structuredOutput'] =

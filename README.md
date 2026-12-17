@@ -19,7 +19,7 @@ translate.js  ──POST /translate.json──▶  bridge (127.0.0.1:8643)  ─�
 
 - Accepts translate.js's own request format (`from`, `to`, `text`) and returns its response format.
 - Sends page text to MEMBRANE as structured data with a translation-only instruction.
-- With MEMBRANE v1.3, asks for grammar-enforced JSON in the exact output shape (detected, never assumed).
+- With MEMBRANE v1.3 and `BRIDGE_STRUCTURED_OUTPUT=auto`, asks for grammar-enforced JSON in the exact output shape (detected, never assumed; off by default).
 - Strictly validates every model reply; on any failure returns an error, so translate.js keeps the original text.
 - Batches and de-duplicates strings, runs at most 2 inference calls at once across all requests, and caches results in memory.
 - Binds to loopback, requires a bearer key, and only answers allowlisted browser origins.
@@ -134,7 +134,7 @@ remaining risks: [docs/security.md](docs/security.md).
 
 | | |
 |---|---|
-| Unit + HTTP integration tests | 126 passing (fake MEMBRANE) |
+| Unit + HTTP integration tests | 127 passing (fake MEMBRANE) |
 | Package smoke | pack → clean install → start → translate: passing |
 | CI | Ubuntu, Windows, macOS × Node 24, 26 |
 | Real browser | translate.js 4.2.1 page against the bridge (fake and real model): rendering, restore, malformed-output preservation, HTML inertness, denied origin |
@@ -150,7 +150,7 @@ See [docs/testing.md](docs/testing.md).
 - Valid JSON is not a correct translation: the 1.5B model produced fluent mistranslations that no validation can catch.
 - translate.js splits URLs into separate strings, so URL fragments can be translated as words.
 - MEMBRANE 1.2.0 keeps decoding a non-streaming request after the client disconnects; 1.2.1+ stops at the next token but cannot interrupt the prompt prefill. After a timeout or cancellation the bridge therefore pauses (503 `UPSTREAM_BUSY`) until MEMBRANE's `/v1/status` shows it idle.
-- Grammar-enforced JSON made each call about 35% slower on CPU in our run; `BRIDGE_STRUCTURED_OUTPUT=off` turns it off.
+- Grammar-enforced JSON is opt-in (`BRIDGE_STRUCTURED_OUTPUT=auto`): in our run it made each call about 35% slower on CPU and changed no structural outcome.
 - Strings over 2000 characters are rejected, not split.
 - `connectTest.json`, `init.json` and SSE streaming are not implemented.
 - Public HTTPS sites calling a loopback bridge depend on browser Private/Local Network Access rules.

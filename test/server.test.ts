@@ -651,7 +651,11 @@ describe('egress', () => {
       urls.push(String(input instanceof Request ? input.url : input));
       return fetch(input, init);
     };
-    const bridge = new BridgeServer({ config: { ...testConfig(fake.url), port: 0 }, fetchImpl: recording });
+    // structuredOutput 'auto' so the capabilities probe is exercised too.
+    const bridge = new BridgeServer({
+      config: { ...testConfig(fake.url), port: 0, structuredOutput: 'auto' },
+      fetchImpl: recording,
+    });
     const addr = await bridge.listen();
     try {
       const base = `http://127.0.0.1:${addr.port}`;

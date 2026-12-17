@@ -17,7 +17,7 @@ HTTP server (`test/helpers.ts`). No model is downloaded or needed.
 Concurrency tests use manual gates; time-based scheduler tests use Node's
 mock timers. A few HTTP timeout tests use the 1 s configuration minimum.
 
-## Automated tests (126)
+## Automated tests (127)
 
 | File | Tests | Covers |
 |---|---|---|
@@ -25,7 +25,7 @@ mock timers. A few HTTP timeout tests use the 1 s configuration minimum.
 | `test/validation.test.ts` | 25 | strict JSON (duplicate keys, prose, surrogates, depth, prototype safety); language ids/aliases/`romance`; translate.js form and JSON requests, empty strings, malformed input, limits; model output: valid, reordered, missing/duplicate/unexpected ids, duplicate JSON keys, wrong types, extra fields, malformed/incomplete/prose, truncation, placeholders/URLs, runaway length, HTML-like text, single-fence normalization |
 | `test/cache-queue.test.ts` | 15 | cache hit/miss, language/model/upstream/version isolation, LRU and byte eviction, TTL, disabled; scheduler global bound, concurrency 1, admission bound, fairness, cancellation while queued, queue timeout, drain after an abandoned call (no timed release, no probe while a live call runs, probe errors keep it closed), shutdown |
 | `test/translator.test.ts` | 9 | deterministic order-preserving batching, token-estimate budgets, oversized string rejection, `max_tokens` bound, prompt keeps page text out of the instruction, auto-detect wording, strict retry wording, whitespace restore |
-| `test/structured.test.ts` | 20 | MEMBRANE v1.3: `response_format` sent only when capabilities advertise grammar-enforced `json_schema` (none for a 404, a text-only list or an unreadable answer; answer cached; `off` switch); per-batch schema shape and the 256-segment `json_object` fallback; strict validation still rejects duplicate and unexpected ids under the grammar; `STRUCTURED_OUTPUT_INVALID` handled as invalid output with bounded retries; MEMBRANE client key sent upstream, never the bridge key, never logged; bounded deadline header; key validation; `WORKLOAD_QUEUE_FULL` retried; budget, identity, max-tokens and schema errors not retried; `DEADLINE_EXCEEDED` as timeout |
+| `test/structured.test.ts` | 21 | MEMBRANE v1.3: `response_format` sent only when capabilities advertise grammar-enforced `json_schema` (none for a 404, a text-only list or an unreadable answer; answer cached; `off` switch); per-batch schema shape and the 256-segment `json_object` fallback; strict validation still rejects duplicate and unexpected ids under the grammar; `STRUCTURED_OUTPUT_INVALID` handled as invalid output with bounded retries; MEMBRANE client key sent upstream, never the bridge key, never logged; bounded deadline header; key validation; `WORKLOAD_QUEUE_FULL` retried; budget, identity, max-tokens and schema errors not retried; `DEADLINE_EXCEEDED` as timeout |
 | `test/server.test.ts` | 45 | real HTTP server: byte-exact translate.js request fixture and response shape, JSON parity, Unicode/empty/duplicates/order, multi-batch order, unsupported language, oversized and malformed bodies, language.json, 404/405; auth missing/wrong/Basic/query-string/correct, secrets and text absent from logs; CORS allow/deny/null/lookalike origins, preflight (headers, methods, PNA), Host/DNS-rebinding, security headers; health/ready (no inference, missing model, upstream down); unregistered model, MODEL_NOT_FOUND, unavailable upstream, malformed reply with bounded split/strict retries, recovery via smaller batch, wrong-shape response, busy retry and retry limit, no retry on 4xx, truncation, timeout without retry, deadline during retries, client cancellation stopping upstream and queued batches; abandoned upstream work: fake MEMBRANE keeps decoding after the bridge times out, bridge answers 503 `UPSTREAM_BUSY` and `/ready` `UPSTREAM_DRAINING`, actual peak upstream decodes stay at the limit, recovery once `/v1/status` is idle, unknown/malformed `/v1/status` keeps it closed, refused connection releases; global peak concurrency = 2 across 6 parallel requests, queue overload 503 + Retry-After; cache through API, invalid output not cached, source-identical reply returned but not cached, cache disabled; HTML/script/Markdown/injection strings returned as plain strings; dropped placeholder rejected; egress only to configured upstream; shutdown |
 
 ## Validation matrix (v0.1.0)
@@ -163,11 +163,11 @@ once with `BRIDGE_STRUCTURED_OUTPUT=auto` (MEMBRANE reported
   validation and recovered by splitting. On this sample, grammar
   enforcement did not change validity or wording: greedy decoding produced
   the same text. It made each call about 35% slower on this CPU.
-- **Why `auto` stays the default.** The grammar rules out malformed or
-  incomplete JSON, the failure that costs retries with weaker models and
-  larger batches. It did not occur in this small run, so the benefit is
-  not measured here. Use `BRIDGE_STRUCTURED_OUTPUT=off` if latency matters
-  more.
+- **Decision: opt-in, default `off`.** The grammar rules out malformed or
+  incomplete JSON, a failure that costs retries with weaker models and
+  larger batches. That failure did not occur in this run, so the benefit is
+  unmeasured while the cost is measured. `BRIDGE_STRUCTURED_OUTPUT=auto`
+  enables it.
 - **MEMBRANE side.** All 9 upstream calls were admitted under the
   `translation` profile. The bridge logged `output=json_schema` or
   `output=prompt` and no text.

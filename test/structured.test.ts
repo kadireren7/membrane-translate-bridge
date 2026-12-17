@@ -29,7 +29,7 @@ afterEach(async () => {
 
 describe('structured output detection', () => {
   it('sends a json_schema response_format when MEMBRANE advertises grammar enforcement', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'v13';
     const res = await postTranslate(h, ['hello', 'world'], { from: 'english', to: 'french' });
     assert.equal(res.status, 200);
@@ -50,7 +50,7 @@ describe('structured output detection', () => {
   });
 
   it('sends no response_format to an older MEMBRANE without the capabilities endpoint', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'missing';
     const res = await postTranslate(h, ['hello'], { from: 'english', to: 'french' });
     assert.equal(res.status, 200);
@@ -59,14 +59,14 @@ describe('structured output detection', () => {
   });
 
   it('sends no response_format when MEMBRANE does not list json_schema', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'text-only';
     await postTranslate(h, ['hello'], { from: 'english', to: 'french' });
     assert.equal(h.fake.calls[0]!.body['response_format'], undefined);
   });
 
   it('falls back to the prompt-only path when capabilities cannot be read, and asks again later', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'error';
     const res = await postTranslate(h, ['hello'], { from: 'english', to: 'french' });
     assert.equal(res.status, 200);
@@ -75,14 +75,24 @@ describe('structured output detection', () => {
   });
 
   it('caches the capability answer instead of asking on every request', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'v13';
     await postTranslate(h, ['one'], { from: 'english', to: 'french' });
     await postTranslate(h, ['two'], { from: 'english', to: 'french' });
     assert.equal(h.fake.capabilityCalls, 1);
   });
 
-  it('can be switched off', async () => {
+  it('is off by default: no capability probe, no response_format', async () => {
+    h = await startHarness();
+    h.fake.capabilitiesMode = 'v13';
+    const res = await postTranslate(h, ['hello'], { from: 'english', to: 'french' });
+    assert.equal(res.status, 200);
+    assert.equal(h.fake.calls[0]!.body['response_format'], undefined);
+    assert.equal(h.fake.capabilityCalls, 0);
+    assert.ok(h.logs.some((l) => l.includes('"outputFormat":"prompt"')));
+  });
+
+  it('can be switched off explicitly', async () => {
     h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'off' });
     h.fake.capabilitiesMode = 'v13';
     await postTranslate(h, ['hello'], { from: 'english', to: 'french' });
@@ -91,7 +101,7 @@ describe('structured output detection', () => {
   });
 
   it('still validates grammar-constrained replies strictly (a duplicate id is rejected)', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'v13';
     // Every reply repeats the first id: wrong for 2 segments, correct for 1.
     h.fake.responder = (call, res) =>
@@ -104,7 +114,7 @@ describe('structured output detection', () => {
   });
 
   it('rejects a grammar-constrained reply with an unexpected id and returns no fake success', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'v13';
     h.fake.responder = (call, res) =>
       sendChat(res, JSON.stringify({ translations: call.segments.map((s) => ({ id: 'zz', text: s.text })) }));
@@ -114,7 +124,7 @@ describe('structured output detection', () => {
   });
 
   it('treats STRUCTURED_OUTPUT_INVALID like invalid output: split, then fail without a fake success', async () => {
-    h = await startHarness();
+    h = await startHarness({ BRIDGE_STRUCTURED_OUTPUT: 'auto' });
     h.fake.capabilitiesMode = 'v13';
     h.fake.responder = (_call, res) => sendError(res, 500, 'STRUCTURED_OUTPUT_INVALID');
     const res = await postTranslate(h, ['a', 'b'], { from: 'english', to: 'french' });
